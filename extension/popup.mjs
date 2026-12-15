@@ -16,8 +16,6 @@ function controls(enabled) {
   find("attach").disabled = !enabled || !state?.resumeName;
   find("track").hidden = state?.confirmationSupported === false;
   find("track").disabled = !enabled || !["Queued", "Needs review"].includes(state?.job?.status);
-  find("cars24-autofill").hidden = !state?.canEnableCars24;
-  find("enable-cars24").disabled = !enabled;
   find("review-submit").hidden = !state?.canSubmit;
 }
 
@@ -49,19 +47,6 @@ for (const id of ["fill", "attach", "track"]) {
     }
   });
 }
-
-find("enable-cars24").addEventListener("click", async () => {
-  controls(false);
-  try {
-    if (!await chrome.permissions.request({origins: [state.origin + "/*"]})) return;
-    showFill(await request("enableCars24", {tabId: tab.id}), "fill");
-    state = await request("popupState", {tabId: tab.id});
-  } catch (error) {
-    show(error.message, true);
-  } finally {
-    controls(state?.supported);
-  }
-});
 
 find("review-submit").addEventListener("click", () => {
   find("destination").textContent = [state.job.company, state.job.title, state.requisition, state.origin].filter(Boolean).join(" · ");

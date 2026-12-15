@@ -75,42 +75,44 @@ test("a job-details newsletter is not treated as an application", () => {
   assert.equal(email.value, "");
 });
 
-test("CARS24 fills Indian contact details, preserves manual answers and leaves consent alone", () => {
-  const name = new Input("Full name");
+test("an unfamiliar form with a hidden upload and split phone fills without a site adapter", () => {
+  const name = new Input("", {id: "candidateName"});
   const email = new Input("Email ID", {type: "email", savedValue: "typed@example.net"});
-  const phone = new Input("Mobile number", {type: "tel"});
+  const phone = new Input("Enter your mobile number", {type: "tel"});
   class Select extends Input {
     get value() { return super.value; }
     set value(value) { super.value = value; }
   }
-  const country = new Select("Country code", {savedValue: "AU", options: [
+  const country = new Select("", {id: "candidateCountryCode", savedValue: "AU", options: [
     {value: "AU", textContent: "+61 Australia"}, {value: "IN", textContent: "+91 India"}
   ]});
-  const file = new Input("Upload résumé", {type: "file", files: [], accept: ".doc,.docx,.pdf", getClientRects: () => []});
+  const file = new Input("", {id: "candidateResume", type: "file", files: [], accept: ".doc,.docx,.pdf", getClientRects: () => []});
   const consent = new Input("Personal data consent", {type: "checkbox", checked: false});
-  const form = {querySelector(selector) {
-    if (selector.includes("#candidateName")) return name;
-    if (selector.includes("type=email")) return email;
-    if (selector.includes("type=tel")) return phone;
-    if (selector.includes("#candidateCountryCode")) return country;
-    if (selector.includes("#candidateResume")) return file;
-    if (selector.includes("#candidateConsent")) return consent;
-    return null;
-  }};
+  const fields = [name, email, phone, country, file, consent];
+  const form = {getClientRects: () => [1], closest: () => null, getAttribute: () => null,
+    querySelectorAll(selector) {
+      if (selector === "input[type=file]") return [file];
+      if (selector === "input, textarea, select") return fields;
+      return [];
+    }
+  };
+  for (const field of fields) field.form = form;
   class Transfer {
     files = [];
     items = {add: file => this.files.push(file)};
   }
-  const context = vm.createContext({document: {querySelector: selector => selector === "#applicationForm" ? form : null},
+  const context = vm.createContext({
+    document: {querySelectorAll: selector => selector === "form" ? [form] : []},
     getComputedStyle: () => ({visibility: "visible"}), HTMLInputElement: Input,
-    HTMLTextAreaElement: class {}, HTMLSelectElement: Select, Event, DataTransfer: Transfer, File, atob});
+    HTMLTextAreaElement: class {}, HTMLSelectElement: Select, Event, DataTransfer: Transfer, File, atob
+  });
   vm.runInContext(source, context);
   const profile = {...fixtureProfile, email: "saved@example.net", phone: "+91 98765-43210"};
-  const {fillCars24} = context.jobApplyForms;
-  const result = fillCars24(profile, null);
+  const {fillStandard} = context.jobApplyForms;
+  const result = fillStandard(profile, null, false);
   assert.equal(result.filled, 2);
-  assert.deepEqual([...result.review], ["Upload résumé", "Personal data consent"]);
-  assert.equal(name.value, "Taylor Example");
+  assert.deepEqual([...result.review], ["Upload résumé", "personal data consent"]);
+  assert.equal(name.value, profile.firstName + " " + profile.lastName);
   assert.equal(email.value, "typed@example.net");
   assert.equal(country.value, "IN");
   assert.equal(phone.value, "9876543210");
@@ -119,7 +121,7 @@ test("CARS24 fills Indian contact details, preserves manual answers and leaves c
   assert.equal(consent.checked, false);
 
   phone.value = "typed";
-  assert.equal(fillCars24(profile, {name: "Fixture.pdf", data: "JVBERi0="}).attached, true);
+  assert.equal(fillStandard(profile, {name: "Fixture.pdf", data: "JVBERi0="}, false).attached, true);
   assert.equal(phone.value, "typed");
   assert.equal(file.files[0].name, "Fixture.pdf");
   assert.equal(consent.checked, false);

@@ -16,7 +16,7 @@ export const defaultProfile = {
 };
 
 export const statuses = ["Queued", "Needs review", "Applied", "Closed", "Skipped"];
-export const cars24Origin = "https://careers.cars24.com";
+export const queuedAutofillOrigin = "https://*/*";
 
 export function webUrl(value) {
   try {
@@ -36,7 +36,6 @@ export function portal(value) {
   if (["jobs.lever.co", "jobs.eu.lever.co"].includes(host)) return "Lever";
   if (host === "jobs.ashbyhq.com") return "Ashby";
   if (["jobs.smartrecruiters.com", "careers.smartrecruiters.com"].includes(host)) return "SmartRecruiters";
-  if (host === "careers.cars24.com") return "CARS24";
   return "";
 }
 
@@ -56,11 +55,6 @@ export function portalJobId(value) {
       return path.match(/\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})(?:\/|$)/i)?.[1] ?? "";
     case "SmartRecruiters":
       return path.match(/\/(\d{10,})(?:[-/]|$)/)?.[1] ?? "";
-    case "CARS24": {
-      const ids = url.searchParams.getAll("id");
-      return /^\/builder-product-engineering\/?$/.test(path) && ids.length === 1 && /^[a-f\d]{14}$/i.test(ids[0])
-        ? ids[0] : "";
-    }
     default:
       return "";
   }
@@ -92,7 +86,7 @@ function canonical(value) {
     !key.startsWith("utm_") && !["source", "gh_src", "ref", "trk"].includes(key.toLowerCase())
   ).sort(([a], [b]) => a.localeCompare(b));
   const query = new URLSearchParams(relevant).toString();
-  return url.hostname + url.pathname.replace(/\/$/, "") + (query ? "?" + query : "");
+  return url.hostname + url.pathname.replace(/\/$/, "") + (query ? "?" + query : "") + url.hash;
 }
 
 function sameJob(a, b) {

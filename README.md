@@ -38,6 +38,8 @@ Use the same search prompt in ChatGPT or Claude. Copy its returned JSON into **A
 
 ## Review and apply
 
+Choose **Enable queued autofill** in the tracker and approve HTTPS site access once. The extension fills supported fields on exact queued job pages across domains and checks previously imported forms that are already open. The permission applies to page access. Uploading a résumé or submitting still requires separate approval.
+
 - New jobs from the connected assistant appear in your tracker and open in the browser. On an exact queued application, open the extension to fill saved answers or attach the saved PDF. When available, choose **Review submission approval** for a one-off submission or allow future jobs from that employer on the same site.
 - Use **Application activity** to see one row per job, expand its attempts, and inspect where it stopped. Finish consent, login, CAPTCHA, and unsupported screening steps on the employer’s site. When the extension recognizes a receipt, it records **Applied**. You can also record a confirmed outcome manually.
 - **Clear employer approvals** stops future automatic submissions. **Pause imports** stops new tabs while keeping the bridge paired. If the assistant or browser is closed, queued job URLs remain on your computer and import after restarting the bridge and browser within seven days.

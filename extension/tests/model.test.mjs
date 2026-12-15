@@ -52,13 +52,11 @@ test("portal support is restricted to the exact ATS hostname suffix", () => {
   assert.throws(() => normalizeJob({company: "A", title: "B", url: "https://a.keka.com/careers/success/20"}), /application listing/);
 });
 
-test("CARS24 recognizes the exact application host, path and a single requisition", () => {
-  const url = "https://careers.cars24.com/builder-product-engineering/?id=a6ab76560e7634";
-  assert.equal(portal(url), "CARS24");
-  assert.equal(portalJobId(url), "a6ab76560e7634");
-  assert.equal(portalJobId(url + "&id=a6aba01facdf49"), "");
-  assert.equal(portalJobId("https://careers.cars24.com/?id=a6ab76560e7634"), "");
-  assert.equal(portal(url.replace("cars24.com", "cars24.com.example.net")), "");
+test("unknown application websites remain valid without a portal entry", () => {
+  const url = "https://careers.generic.example/builder/?id=abc";
+  assert.equal(portal(url), "");
+  assert.equal(portalJobId(url), "");
+  assert.equal(normalizeJob({company: "Example", title: "Builder", url}).url, url);
 });
 
 test("application dates use the candidate's local time zone", () => {

@@ -17,11 +17,12 @@ test("a queued role becomes applied only after matching evidence from the correc
   let onMessage;
   let onUpdated;
   let onAlarm;
-  const cars24Injections = [];
   const standardFills = [];
   const standardSubmits = [];
   const createdTabs = [];
   const tabs = new Map();
+  let openTabs = [];
+  let broadAccess = false;
   globalThis.chrome = {
     runtime: {
       getURL: path => `chrome-extension://fixture/${path}`,
@@ -30,7 +31,7 @@ test("a queued role becomes applied only after matching evidence from the correc
       onInstalled: {addListener() {}}
     },
     storage: {local: store(), session: store()},
-    permissions: {async contains() { return true; }},
+    permissions: {async contains({origins}) { return !origins.includes("https://*/*") || broadAccess; }},
     alarms: {async get() { return null; }, async create() {}, async clear() {}, onAlarm: {addListener(listener) { onAlarm = listener; }}},
     tabs: {
       async create({url, active}) {
@@ -40,6 +41,7 @@ test("a queued role becomes applied only after matching evidence from the correc
         return tab;
       },
       async get(id) { return tabs.get(id); },
+      async query() { return openTabs; },
       onUpdated: {addListener(listener) { onUpdated = listener; }},
       onRemoved: {addListener() {}}
     },
@@ -47,15 +49,12 @@ test("a queued role becomes applied only after matching evidence from the correc
       async executeScript(options) {
         if (options.args?.length === 5 && typeof options.args[4] === "boolean") {
           standardFills.push(options.args);
-          return [{result: {filled: 3, review: [], attached: Boolean(options.args[2])}}];
+          const attached = Boolean(options.args[2]);
+          return [{result: {filled: 3, review: attached ? [] : ["Upload résumé", "Personal data consent"], attached}}];
         }
         if (options.args?.length === 3) {
           standardSubmits.push(options.args);
           return [{result: {clicked: true}}];
-        }
-        if (options.args?.length === 5 && options.args[4] === "https://careers.cars24.com") {
-          cars24Injections.push(options);
-          return [{result: {filled: 3, review: ["Upload résumé", "Personal data consent"], attached: false}}];
         }
         if (options.args?.length === 4 && typeof options.args[3] === "boolean") {
           return [{result: {filled: 2, review: [], attached: Boolean(options.args[2])}}];
@@ -159,37 +158,37 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(lastEvent(timedOut.runs[0]).code, "confirmation_timeout");
   assert.equal(tabs.size, 5);
 
-  const cars24 = {company: "CARS24", title: "Builder - Product Engineering", requisition: "a6ab76560e7634",
-    url: "https://careers.cars24.com/builder-product-engineering/?id=a6ab76560e7634"};
-  feedJobs = [cars24];
+  const unfamiliar = {company: "New Employer", title: "Builder", requisition: "test-006",
+    url: "https://first.example.net/builder/?id=test-006"};
+  feedJobs = [unfamiliar];
   await send({type: "syncFeed"});
-  assert.equal(lastEvent((await get(cars24.requisition)).runs[0]).code, "cars24_autofill_not_enabled");
-  assert.equal(cars24Injections.length, 0);
+  assert.equal(lastEvent((await get(unfamiliar.requisition)).runs[0]).code, "employer_not_approved");
+  assert.equal(standardFills.length, 0);
 
-  // Reloading an unpacked extension clears tab session context, while the local queue survives.
+  // Enabling the broad browser grant also recovers existing queued tabs after an extension reload.
   await chrome.storage.session.remove("application:6");
-  const carsPopup = await send({type: "popupState", tabId: 6});
-  assert.equal(carsPopup.supported, true);
-  assert.equal(carsPopup.canEnableCars24, true);
-  assert.equal(carsPopup.job.company, "CARS24");
-  assert.equal(carsPopup.canSubmit, false);
-  await send({type: "enableCars24", tabId: 6});
-  assert.equal(cars24Injections.length, 1);
-  assert.equal(cars24Injections[0].args[3], null);
-  assert.deepEqual(lastEvent((await get(cars24.requisition)).runs.at(-1)).fields, ["Upload résumé", "Personal data consent"]);
+  openTabs = [tabs.get(6)];
+  await assert.rejects(send({type: "setQueuedAutofill", enabled: true}), /Allow HTTPS site access/);
+  broadAccess = true;
+  assert.equal((await send({type: "setQueuedAutofill", enabled: true})).prepared, 1);
+  assert.equal(standardFills.length, 1);
+  assert.equal(standardFills[0][2], null);
+  assert.equal(standardFills[0][4], false);
+  assert.deepEqual(lastEvent((await get(unfamiliar.requisition)).runs.at(-1)).fields, ["Upload résumé", "Personal data consent"]);
 
-  const another = {...cars24, requisition: "a6aba01facdf49", url: cars24.url.replace(cars24.requisition, "a6aba01facdf49")};
+  const another = {...unfamiliar, company: "Second Employer", requisition: "test-007",
+    url: "https://second.example.org/apply/test-007"};
   feedJobs = [another];
   await send({type: "syncFeed"});
   onUpdated(7, {status: "complete"}, tabs.get(7));
   const ready = await get(another.requisition);
-  assert.equal(cars24Injections.length, 2);
-  assert.equal(cars24Injections[1].args[3], null);
+  assert.equal(standardFills.length, 2);
+  assert.equal(standardFills[1][0], another.url);
+  assert.equal(standardFills[1][2], null);
   assert.equal(ready.status, "Needs review");
   assert.equal(lastEvent(ready.runs[0]).code, "required_fields_unanswered");
-  await send({type: "disableCars24"});
-  assert.equal((await send({type: "state"})).sync.cars24Autofill, false);
-
+  assert.equal((await send({type: "setQueuedAutofill", enabled: false})).sync.queuedAutofill, false);
+  standardFills.length = 0;
   const standard = {company: "Example Product", title: "Java Engineer", requisition: "42",
     url: "https://careers.example.com/jobs/java-42/apply"};
   const unapproved = {...standard, company: "Different Employer", url: standard.url.replace("careers.example.com", "new.example.net")};
@@ -215,6 +214,17 @@ test("a queued role becomes applied only after matching evidence from the correc
   const standardWatch = (await chrome.storage.session.get("application:10"))["application:10"];
   await send({type: "confirmed", token: standardWatch.token}, {tab: {id: 10}, frameId: 0, url: next.url + "/receipt"});
   assert.equal((await get("43")).status, "Applied");
+  openTabs = [];
+  await send({type: "setQueuedAutofill", enabled: true});
+  const redirected = {...unfamiliar, requisition: "redirect", url: "https://first.example.net/jobs#application-1"};
+  feedJobs = [redirected];
+  await send({type: "syncFeed"});
+  const changed = tabs.get(tabs.size);
+  changed.url = "https://first.example.net/jobs#application-2";
+  onUpdated(changed.id, {status: "complete"}, changed);
+  assert.equal(lastEvent((await get("redirect")).runs[0]).code, "requisition_or_origin_changed");
+  assert.equal(standardFills.length, 1);
+
   assert.equal((await send({type: "disconnectBridge"})).sync.paired, false);
   await assert.rejects(send({type: "syncFeed"}), /Connect the local bridge/);
 });

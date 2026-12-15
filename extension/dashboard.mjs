@@ -1,5 +1,5 @@
 import {request} from "./bridge.mjs";
-import {statuses} from "./model.mjs";
+import {queuedAutofillOrigin, statuses} from "./model.mjs";
 import {feedOrigin} from "./feed.mjs";
 import {activityCsv, applicationActivity, lastEvent, methodOf, stages} from "./runs.mjs";
 
@@ -13,6 +13,7 @@ const element = (tag, text, className) => {
 let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
+let queuedAutofill = false;
 let bridgePaired = false;
 
 function show(message, error = false) {
@@ -187,8 +188,9 @@ function setSync(sync = {}) {
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
     : bridgePaired ? "Local bridge connected." : "";
   find("sync-status").textContent = sync.error || summary;
-  find("cars24-status").textContent = sync.cars24Autofill ? "CARS24 contact autofill is enabled." : "";
-  find("clear-cars24").hidden = !sync.cars24Autofill;
+  queuedAutofill = sync.queuedAutofill === true;
+  find("queued-autofill").textContent = queuedAutofill ? "Turn off queued autofill" : "Enable queued autofill";
+  find("queued-autofill").setAttribute("aria-pressed", String(queuedAutofill));
 }
 
 function setEmployers(approved = []) {
@@ -239,11 +241,16 @@ find("revoke-employers").addEventListener("click", run(async () => {
   setSync(result.sync);
   show("Employer submission approvals cleared.");
 }));
-find("clear-cars24").addEventListener("click", run(async () => {
-  const result = await request("disableCars24");
+find("queued-autofill").addEventListener("click", run(async () => {
+  const enabled = !queuedAutofill;
+  if (enabled && !await chrome.permissions.request({origins: [queuedAutofillOrigin]})) return;
+  const result = await request("setQueuedAutofill", {enabled});
   setSync(result.sync);
-  show("CARS24 contact autofill turned off.");
+  const filled = result.prepared;
+  show(enabled ? (filled ? `Queued autofill enabled. Filled ${filled} open application(s).`
+    : "Queued autofill enabled for new matches.") : "Queued autofill turned off.");
 }));
+
 
 function setResume(name) {
   find("resume-label").textContent = name || "No PDF saved.";

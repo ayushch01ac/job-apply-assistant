@@ -1,6 +1,6 @@
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, feedAlarm, feedOrigin} from "./feed.mjs";
-import {cars24Origin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
+import {queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
@@ -57,7 +57,7 @@ async function syncFeed() {
       }
       opened++;
       await logRun(job.id, runId, "open", "Running", "tab_opened", "Application tab created in Brave.");
-      const blocked = await approvalIssue(job, webUrl(job.url));
+      const {issue: blocked} = await scheduledAction(job, webUrl(job.url));
       if (blocked) {
         await pauseRun(job.id, runId, blocked.stage, blocked.code, blocked.detail);
       } else if (tab.status === "complete") {
@@ -128,7 +128,7 @@ const standardPlatform = "Standard form";
 const kekaApplyPath = /^\/careers\/applyjob\/\d+\/?$/i;
 
 function pageUrl(url) {
-  return url?.href.split("#")[0] ?? "";
+  return url?.href ?? "";
 }
 
 function exactPage(job, url) {
@@ -136,13 +136,13 @@ function exactPage(job, url) {
 }
 
 function submitDestination(job, url) {
-  if (!url || url.origin === cars24Origin) return false;
+  if (!url) return false;
   return portal(url.href) === "Keka" ? kekaApplyPath.test(url.pathname) && compatibleJob(job, url) : exactPage(job, url);
 }
 
 function tabJob(jobs, saved, url) {
   if (saved) return jobs.find(job => job.id === saved.jobId);
-  return jobs.find(job => exactPage(job, url) || (url?.origin === cars24Origin && compatibleJob(job, url)));
+  return jobs.find(job => exactPage(job, url));
 }
 
 async function allowEmployer(message) {
@@ -163,15 +163,6 @@ async function allowEmployer(message) {
 }
 
 async function approvalIssue(job, url) {
-  if (url?.origin === cars24Origin) {
-    if (!compatibleJob(job, url)) {
-      return {stage: "form", code: "requisition_or_origin_changed", detail: "Open the exact CARS24 application from the queue."};
-    }
-    if (!(await preferences()).cars24Autofill || !await chrome.permissions.contains({origins: [cars24Origin + "/*"]})) {
-      return {stage: "authorization", code: "cars24_autofill_not_enabled", detail: "Enable CARS24 autofill from the extension on this application tab."};
-    }
-    return null;
-  }
   if (url && portal(url.href) === "Keka" && !kekaApplyPath.test(url.pathname)) {
     return {stage: "form", code: "direct_form_needed", detail: "This link opens a job listing. Open the employer’s application form to continue."};
   }
@@ -191,6 +182,36 @@ async function approvalIssue(job, url) {
   return null;
 }
 
+async function canAutofill(job, url) {
+  return job.scheduled && exactPage(job, url) && (await preferences()).queuedAutofill === true &&
+    await chrome.permissions.contains({origins: [queuedAutofillOrigin]});
+}
+
+async function scheduledAction(job, url) {
+  const issue = await approvalIssue(job, url);
+  if (!issue) return {submit: true};
+  return await canAutofill(job, url) ? {submit: false} : {issue};
+}
+
+async function autofillOpenJobs() {
+  const {jobs} = await getState();
+  const queued = jobs.filter(job => job.scheduled && reviewable(job));
+  if (!queued.length) return 0;
+  let prepared = 0;
+  const seen = new Set();
+  for (const tab of await chrome.tabs.query({status: "complete"})) {
+    const url = webUrl(tab.url);
+    const job = queued.find(item => exactPage(item, url));
+    if (!job || seen.has(job.id) || !(await canAutofill(job, url))) continue;
+    const context = await contextFor(tab.id);
+    if (context?.submitRequested || (context && context.jobId !== job.id)) continue;
+    seen.add(job.id);
+    const result = await fillTab(tab.id, {fill: true, queuedUrl: pageUrl(url)});
+    if (!result.blocked && result.filled > 0) prepared++;
+  }
+  return prepared;
+}
+
 async function autoRunOnTab(tabId, tab, context) {
   if (!context?.autoOpened || context.autoChecked || !context.runId || !(await preferences()).enabled) return;
   const {jobs} = await getState();
@@ -202,14 +223,13 @@ async function autoRunOnTab(tabId, tab, context) {
     await pauseRun(job.id, context.runId, "form", "tab_url_unavailable", "Brave could not read the final application URL. Check the open tab.");
     return;
   }
-  const issue = await approvalIssue(job, url);
+  const {issue, submit} = await scheduledAction(job, url);
   if (issue) {
     await pauseRun(job.id, context.runId, issue.stage, issue.code, issue.detail);
     return;
   }
-  if (url.origin === cars24Origin) {
-    await logRun(job.id, context.runId, "authorization", "Running", "cars24_autofill_enabled", "CARS24 contact autofill is enabled.");
-    await fillTab(tabId, {fill: true, runId: context.runId, cars24Requisition: portalJobId(url.href)});
+  if (!submit) {
+    await fillTab(tabId, {fill: true, runId: context.runId, queuedUrl: pageUrl(url)});
     return;
   }
   await logRun(job.id, context.runId, "authorization", "Running", "employer_approved", "The saved employer approval and profile matched.");
@@ -310,9 +330,14 @@ async function changeState(message) {
     case "revokeEmployers":
       await chrome.storage.local.remove("approvedEmployers");
       return publicState();
-    case "disableCars24":
-      await savePreferences({cars24Autofill: false});
-      return publicState();
+    case "setQueuedAutofill": {
+      if (message.enabled && !await chrome.permissions.contains({origins: [queuedAutofillOrigin]})) {
+        throw new Error("Allow HTTPS site access in Brave to enable queued autofill.");
+      }
+      await savePreferences({queuedAutofill: message.enabled === true});
+      const prepared = message.enabled ? await autofillOpenJobs() : 0;
+      return {...await publicState(), prepared};
+    }
     case "importJobs": {
       const {jobs} = await getState();
       const {jobs: merged, added, duplicates} = mergeJobs(jobs, parseBatch(message.batch));
@@ -349,13 +374,10 @@ async function popupState(tabId) {
   ]);
   const url = webUrl(tab.url);
   const platform = portal(tab.url) || standardPlatform;
-  const cars24Form = platform === "CARS24" && Boolean(portalJobId(tab.url));
   const job = tabJob(jobs, saved, url);
   return {
-    platform, supported: Boolean(url && (platform !== "CARS24" || cars24Form)), resumeName: resume?.name ?? "",
-    confirmationSupported: platform !== "CARS24" && (platform !== standardPlatform || exactPage(job, url)),
-    canEnableCars24: cars24Form && reviewable(job) && compatibleJob(job, url) &&
-      (!(await preferences()).cars24Autofill || !await chrome.permissions.contains({origins: [cars24Origin + "/*"]})),
+    platform, supported: Boolean(url), resumeName: resume?.name ?? "",
+    confirmationSupported: platform !== standardPlatform || exactPage(job, url),
     canSubmit: reviewable(job) && Boolean(resume) && submitDestination(job, url) && !saved?.submitRequested,
     origin: url?.origin ?? "",
     applicationUrl: pageUrl(url),
@@ -364,29 +386,12 @@ async function popupState(tabId) {
   };
 }
 
-function cars24Job(jobs, url) {
-  return jobs.find(job => compatibleJob(job, url));
-}
-
-async function enableCars24(tabId) {
-  const tab = await chrome.tabs.get(tabId);
-  const url = webUrl(tab.url);
-  const {jobs} = await getState();
-  if (url?.origin !== cars24Origin || !reviewable(cars24Job(jobs, url)) ||
-      !await chrome.permissions.contains({origins: [cars24Origin + "/*"]})) {
-    throw new Error("Enable autofill from an exact CARS24 application in the tracker.");
-  }
-  await savePreferences({cars24Autofill: true});
-  return fillTab(tabId, {fill: true, cars24Requisition: portalJobId(url.href)});
-}
-
 function compatibleJob(job, current) {
   if (!job?.url) return false;
   const expectedUrl = webUrl(job.url);
   const expected = portalJobId(job.url);
   const actual = portalJobId(current.href);
   if (!expectedUrl || expectedUrl.origin !== current.origin) return false;
-  if (current.origin === cars24Origin) return Boolean(expected && expected === actual);
   return !expected || !actual || expected.toLowerCase() === actual.toLowerCase();
 }
 
@@ -403,23 +408,23 @@ async function fillTab(tabId, options) {
   const knownPlatform = portal(tab.url);
   const {profile, resume, jobs} = await getState();
   const existing = await contextFor(tabId);
-  const cars24 = knownPlatform === "CARS24";
-  const standard = !knownPlatform || (options.submit && knownPlatform !== "Keka" && !cars24);
+  const standard = !knownPlatform || Boolean(options.queuedUrl) || (options.submit && knownPlatform !== "Keka");
   const platform = standard ? standardPlatform : knownPlatform;
   const requisition = portalJobId(tab.url);
-  if (!url || (cars24 && !requisition)) throw new Error("Open a supported employer application form.");
-  if (options.cars24Requisition && (!cars24 || options.cars24Requisition !== requisition)) {
-    throw new Error("The tab moved away from the selected CARS24 application.");
-  }
+  if (!url) throw new Error("Open an employer application form.");
   const job = tabJob(jobs, existing, url);
-  if (cars24 && job && !compatibleJob(job, url)) throw new Error("The tab moved to a different CARS24 requisition.");
+  if (options.queuedUrl && (options.queuedUrl !== pageUrl(url) || !reviewable(job) || !await canAutofill(job, url))) {
+    const detail = "The tab moved away from the queued application or autofill access changed.";
+    if (options.runId && job) await pauseRun(job.id, options.runId, "form", "queued_form_unavailable", detail);
+    return {blocked: detail};
+  }
   if (existing?.submitRequested && !options.submit) {
     return {blocked: "A submission was already attempted. Check the employer page before retrying."};
   }
   const pendingSubmission = standard && job?.runs?.some(run =>
     ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started"].some(code => run.events.some(event => event.code === code)) &&
     ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started", "confirmation_timeout", "confirmation_origin_changed", "tab_closed"].includes(lastEvent(run)?.code));
-  if (options.submit && (existing?.submitRequested || pendingSubmission)) {
+  if ((options.submit || options.queuedUrl) && (existing?.submitRequested || pendingSubmission)) {
     if (options.runId) await pauseRun(job.id, options.runId, "confirmation", "previous_submission_unverified",
       "Check the employer page for the outcome of an earlier submission attempt.");
     return {blocked: "A submission was already attempted. Check the employer page before retrying."};
@@ -445,21 +450,11 @@ async function fillTab(tabId, options) {
     const target = {tabId};
     await chrome.scripting.executeScript({target, files: ["content.js"]});
     const resumeToAttach = options.attach ? resume : null;
-    const [run] = cars24 && options.fill ? await chrome.scripting.executeScript({
+    const [run] = standard ? await chrome.scripting.executeScript({
       target,
-      func: (path, id, contact, pdf, origin) => {
-        const ids = new URLSearchParams(location.search).getAll("id");
-        if (location.origin !== origin || location.pathname !== path || ids.length !== 1 || ids[0] !== id) {
-          return {blocked: "The tab moved away from the selected CARS24 application.", code: "requisition_or_origin_changed"};
-        }
-        return globalThis.jobApplyForms.fillCars24(contact, pdf);
-      },
-      args: [url.pathname, requisition, {firstName: profile.firstName, lastName: profile.lastName,
-        email: profile.email, phone: profile.phone, country: profile.country}, resumeToAttach, cars24Origin]
-    }) : standard ? await chrome.scripting.executeScript({
-      target,
-      func: (expectedUrl, profile, pdf, fillRequested, autoSubmit) => {
-        if (location.href.split("#")[0] !== expectedUrl) {
+      func: async (expectedUrl, profile, pdf, fillRequested, autoSubmit) => {
+        if (fillRequested && location.href === expectedUrl) await globalThis.jobApplyForms.waitForForm();
+        if (location.href !== expectedUrl) {
           return {blocked: "The tab moved away from the selected application.", code: "requisition_or_origin_changed"};
         }
         if (!fillRequested) return {filled: 0, attached: false, review: []};
@@ -487,19 +482,6 @@ async function fillTab(tabId, options) {
     await update("autofill", "Running", "answers_filled", `Filled ${result.filled} saved fields.`, result.review);
   }
   if (options.attach && result.attached) await update("resume", "Running", "resume_attached", "The form accepted the selected PDF.");
-
-  if (cars24) {
-    if (reviewable(job)) {
-      await saveContext(tabId, {...existing, jobId: job.id, runId});
-      const resumeIssue = options.attach && !result.attached ? result.resumeIssue : "";
-      if (resumeIssue) await update("resume", "Needs review", resumeIssue, resumeReasons[resumeIssue]);
-      const reason = result.review.length ? "Review the listed CARS24 fields before submitting."
-        : "Review and submit the CARS24 form in Brave.";
-      await pauseRun(job.id, runId, result.review.length ? "validation" : "submission",
-        result.review.length ? "required_fields_unanswered" : "ready_for_manual_submission", reason, {fields: result.review});
-    }
-    return {...result, watching: false};
-  }
 
   if (!reviewable(job) || !(standard ? exactPage(job, url) : compatibleJob(job, url)) ||
       !["Keka", "Workday", "Greenhouse", "Lever", standardPlatform].includes(platform)
@@ -551,7 +533,7 @@ async function fillTab(tabId, options) {
   try {
     const [response] = standard ? await chrome.scripting.executeScript({
       target: {tabId},
-      func: (expectedUrl, profile, token) => location.href.split("#")[0] === expectedUrl
+      func: (expectedUrl, profile, token) => location.href === expectedUrl
         ? globalThis.jobApplyForms.submitStandard(profile, token)
         : {clicked: false, code: "requisition_or_origin_changed", detail: "The tab moved away from the selected application."},
       args: [pageUrl(url), profile, watch.token]
@@ -590,7 +572,7 @@ async function installWatch(tabId, watch, loadFile = true) {
     target,
     func: saved => {
       if (location.origin === saved.origin &&
-          (!saved.standardUrl || saved.didSubmit || location.href.split("#")[0] === saved.standardUrl)) globalThis.jobApplyForms.watch(saved);
+          (!saved.standardUrl || saved.didSubmit || location.href === saved.standardUrl)) globalThis.jobApplyForms.watch(saved);
     },
     args: [watch]
   });
@@ -668,7 +650,6 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (message.type === "popupState") return popupState(message.tabId);
     if (message.type === "fillTab") return fillTab(message.tabId, message);
     if (message.type === "allowEmployer") return allowEmployer(message);
-    if (message.type === "enableCars24") return enableCars24(message.tabId);
     return changeState(message);
   }).then(result => respond({ok: true, result}), error => respond({ok: false, error: error.message}));
   return true;

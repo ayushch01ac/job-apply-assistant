@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.jobApplyForms?.fillStandard) return;
+  if (globalThis.jobApplyForms?.waitForForm) return;
 
   const rules = [
     ["firstName", /^(?:legal |given )?(?:first name|given name|firstname|givenname)$/],
@@ -7,6 +7,7 @@
     ["fullName", /^(?:name|full name|fullname|legal name|candidate name|applicant name)$/],
     ["email", /^(?:e mail|email|email id|email address|e mail address|personal email|emailaddress)$/],
     ["phone", /^(?:phone|phone number|phone number input|phonenumber|phonenumberinput|mobile|mobile number|mobile phone|contact number|telephone|telephone number|cell phone)$/],
+    ["phoneCode", /^(?:(?:country|dial|dialing|calling|phone|telephone) code|country calling code|tel country code)$/],
     ["city", /^(?:city|current city|city of residence|current location|currentcity)$/],
     ["country", /^(?:country|country of residence|country or territory|country region)$/],
     ["linkedin", /^linkedin(?: profile)?(?: url| link)?$/],
@@ -18,7 +19,7 @@
   ];
   const autocomplete = {
     "given-name": "firstName", "family-name": "lastName", name: "fullName",
-    email: "email", tel: "phone", "address-level2": "city", "country-name": "country"
+    email: "email", tel: "phone", "tel-national": "phone", "tel-country-code": "phoneCode", "address-level2": "city", "country-name": "country"
   };
   const restricted = /\b(password|otp|verification|captcha|search|referr(?:al|ed)|recruiter|emergency|alternate|alternative|secondary|manager|supervisor|signature|authorized|authorised|consent|citizenship|sponsorship|gender|ethnicity|disability|demographic|reference|guardian)\b/;
   let observer;
@@ -36,7 +37,9 @@
       .map(id => id ? document.getElementById(id)?.textContent : "").filter(Boolean);
     return [...Array.from(field.labels ?? [], label => label.textContent), ...aria,
       field.getAttribute("aria-label"), field.getAttribute("placeholder"),
-      field.getAttribute("data-automation-id"), field.name, field.id].map(normalized).filter(Boolean);
+      field.getAttribute("data-automation-id"), field.name, field.id]
+      .map(value => normalized(value?.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).replace(/^enter (?:your )?/, ""))
+      .flatMap(label => [label, label.replace(/^(?:candidate|applicant) (?!name$)/, "")]).filter(Boolean);
   }
 
   function keyFor(field, candidates) {
@@ -65,10 +68,43 @@
       .filter(visible).map(element => normalized(element.innerText ?? element.textContent));
   }
 
+  function dialingCode(field, profile) {
+    const saved = (profile.phone ?? "").replace(/[\s().-]/g, "");
+    if (!/^\+?\d{6,15}$/.test(saved)) return null;
+    const country = normalized(profile.country);
+    const options = [...field.options].filter(option => !option.disabled && option.value).flatMap(option => {
+      const digits = option.textContent.match(/\+\s*(\d{1,4})\b/)?.[1] ?? option.value.match(/^\+?(\d{1,4})$/)?.[1];
+      return digits ? [{digits, value: option.value,
+        country: normalized(option.textContent).replace(/\b\d+\b/g, "").trim()}] : [];
+    });
+    const matches = saved.startsWith("+")
+      ? options.filter(option => saved.startsWith("+" + option.digits) && saved.length - option.digits.length > 5)
+        .sort((a, b) => b.digits.length - a.digits.length)
+      : options.filter(option => country && option.country === country);
+    const best = matches[0];
+    if (!best) return null;
+    const preferred = matches.find(option => option.digits === best.digits && option.country === country) ?? best;
+    const number = saved.startsWith("+") ? saved.slice(preferred.digits.length + 1) : saved;
+    return {value: preferred.value, number};
+  }
+
+  function phoneControls(form, profile) {
+    const selects = inputs(form).filter(field => field instanceof HTMLSelectElement && keyFor(field, labels(field)) === "phoneCode");
+    if (selects.length === 0) return null;
+    if (selects.length !== 1) return {};
+    const [select] = selects;
+    return {select, dialing: dialingCode(select, profile)};
+  }
+
   function dataFor(field, key, profile) {
     const value = key === "fullName"
       ? [profile.firstName, profile.lastName].filter(Boolean).join(" ")
       : profile[key];
+    if (key === "phoneCode") return field instanceof HTMLSelectElement ? dialingCode(field, profile)?.value ?? "" : "";
+    if (key === "phone" && field.form) {
+      const phone = phoneControls(field.form, profile);
+      if (phone) return phone.dialing?.number ?? "";
+    }
     if (!value) return "";
     if (key === "joiningDate") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
@@ -142,7 +178,21 @@
     let filled = 0;
     const review = new Set();
     for (const {field, candidates, key} of named) {
-      if (String(field.value).trim()) continue;
+      if (key === "phoneCode" || String(field.value).trim()) continue;
+      if (key === "phone" && field.form) {
+        const phone = phoneControls(field.form, profile);
+        if (phone) {
+          if (!phone.dialing) {
+            review.add("Mobile number and country code");
+            continue;
+          }
+          if (phone.select.value !== phone.dialing.value) put(phone.select, phone.dialing.value);
+          if (phone.select.value !== phone.dialing.value) {
+            review.add("Phone country code");
+            continue;
+          }
+        }
+      }
       const value = key ? dataFor(field, key, profile) : "";
       if (value) {
         put(field, value);
@@ -159,84 +209,74 @@
     return {filled, ...(resume ? attachResume(resumeFields, resume) : {attached: false}), review: [...review].slice(0, 8)};
   }
 
-  function fillCars24(profile, resume) {
-    const form = document.querySelector("#applicationForm");
-    const name = form?.querySelector("input#candidateName");
-    const email = form?.querySelector("input[type=email], input[autocomplete=email], input[placeholder='Enter your email id' i]");
-    const phone = form?.querySelector("input[type=tel], input[autocomplete=tel-national], input[placeholder^='Enter your mobile number' i]");
-    const country = form?.querySelector("select#candidateCountryCode");
-    const file = form?.querySelector("input#candidateResume[type=file]");
-    if (!form || ![name, email, phone, country].every(field => field && visible(field)) ||
-        form.querySelector("input[type=password], input[autocomplete=one-time-code]")) {
-      return {blocked: "Brave could not find the CARS24 application fields on this page.", code: "cars24_form_not_found"};
-    }
-
-    let filled = 0;
-    const review = [];
-    function setAnswer(field, value, label) {
-      if (field.value.trim()) return;
-      if (value && !field.disabled && !field.readOnly) {
-        put(field, value);
-        if (field.value === value) {
-          filled++;
-          return;
-        }
-      }
-      review.push(label);
-    }
-    setAnswer(name, dataFor(name, "fullName", profile), "Full name");
-    setAnswer(email, profile.email, "Email ID");
-
-    const savedNumber = (profile.phone ?? "").replace(/[\s().-]/g, "");
-    const number = savedNumber.match(/^\+91([6-9]\d{9})$/)?.[1] ??
-      (normalized(profile.country) === "india" ? savedNumber.match(/^([6-9]\d{9})$/)?.[1] : "");
-    const india = [...country.options].find(option => !option.disabled && option.value &&
-      ["91 india", "india 91"].includes(normalized(option.textContent)));
-    if (!phone.value.trim() && number && india && !phone.disabled && !phone.readOnly && !country.disabled) {
-      if (country.value !== india.value) put(country, india.value);
-      setAnswer(phone, country.value === india.value ? number : "", "Mobile number");
-    } else if (!phone.value.trim()) {
-      review.push("Mobile number and country code");
-    }
-
-    const attachment = resume ? attachResume(file && !file.disabled ? [file] : [], resume) : {attached: false};
-    if (!file?.files?.length) review.push("Upload résumé");
-    const consent = form.querySelector("input#candidateConsent[type=checkbox]");
-    if (!consent?.checked) review.push("Personal data consent");
-    return {filled, review, ...attachment};
-  }
-
   function stopped(code, detail, fields = []) {
     return {clicked: false, code, detail, fields};
+  }
+
+  function formResumeFields(form) {
+    return [...form.querySelectorAll("input[type=file]")]
+      .filter(field => !field.disabled && !field.closest("[inert], [aria-hidden='true']") && resumeInput(field));
   }
 
   function standardForm() {
     const forms = [...document.querySelectorAll("form")].filter(form => {
       if (!visible(form)) return false;
       const fields = inputs(form);
-      if (fields.filter(resumeInput).length !== 1) return false;
       const identity = new Set(fields.map(field => keyFor(field, labels(field))));
-      return identity.has("email") && (identity.has("fullName") || (identity.has("firstName") && identity.has("lastName")));
+      if (!identity.has("email") || !(identity.has("fullName") || (identity.has("firstName") && identity.has("lastName")))) return false;
+      const uploads = formResumeFields(form);
+      if (uploads.length === 1) return true;
+      const formName = normalized([form.id, form.name, form.getAttribute("aria-label")].join(" ")
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2"));
+      const button = submitButton(form, true, true);
+      const label = normalized(button?.innerText || button?.value || button?.getAttribute("aria-label"));
+      return uploads.length === 0 && (/\b(?:application|apply)\b/.test(formName)
+        || /^(?:apply(?: now| for this job)?|submit application|send application)$/.test(label));
     });
     return forms.length === 1 ? forms[0] : null;
   }
 
+  async function waitForForm() {
+    if (standardForm()) return;
+    await new Promise(resolve => {
+      const changes = new MutationObserver(() => {
+        if (standardForm()) finish();
+      });
+      const timeout = setTimeout(finish, 2000);
+      function finish() {
+        clearTimeout(timeout);
+        changes.disconnect();
+        resolve();
+      }
+      changes.observe(document.documentElement, {childList: true, subtree: true, attributes: true});
+    });
+  }
+
   function fillStandard(profile, resume, autoSubmit) {
     const form = standardForm();
-    if (!form) return {blocked: "No single application form with identifiable name, email and résumé fields was found.", code: "standard_form_not_found"};
+    if (!form) return {blocked: "No single job application form could be identified. Open the application step in Brave.", code: "standard_form_not_found"};
     const button = submitButton(form, true, true);
     const action = button?.getAttribute("formaction") || form.getAttribute("action");
     if (action && new URL(action, location.href).origin !== location.origin) {
       return {blocked: "The application form points to a different website.", code: "submit_origin_mismatch"};
     }
     const result = fill(profile, null, true, form);
-    if (result.blocked || !autoSubmit) {
-      return result.blocked || !resume ? result : {...result, ...attachResume(inputs(form).filter(resumeInput), resume)};
+    if (result.blocked) return result;
+    const uploads = formResumeFields(form);
+
+    if (autoSubmit) {
+      const issue = button ? submissionIssue(profile, button, true, true)
+        : stopped("submit_control_not_unique", "No single application Submit button was found. Review this step in Brave.");
+      if (issue) return {...result, submissionIssue: issue};
+      return {...result, ...attachResume(uploads, resume)};
     }
-    const issue = button ? submissionIssue(profile, button, true, true)
-      : stopped("submit_control_not_unique", "No single application Submit button was found. Review this step in Brave.");
-    if (issue) return {...result, submissionIssue: issue};
-    return {...result, ...attachResume(inputs(form).filter(resumeInput), resume)};
+    const attachment = resume ? attachResume(uploads.length === 1 ? uploads : [], resume) : {attached: false};
+    const required = inputs(form).filter(field => ["checkbox", "radio"].includes(field.type) && !field.checked &&
+      (field.required || field.getAttribute("aria-required") === "true" || labels(field).some(label => /consent|terms|privacy/.test(label))));
+    const review = new Set(result.review);
+    if (uploads.some(file => !file.files?.length)) review.add("Upload résumé");
+    for (const field of required) review.add(labels(field)[0] || "Required selection");
+    return {...result, ...attachment, review: [...review].slice(0, 8)};
   }
 
   function sendEvent(type, token, data = {}) {
@@ -273,7 +313,9 @@
   function submissionIssue(profile, button, standard = false, beforeAttachment = false) {
     const form = button.form;
     if (standard && verificationRequired(document)) return stopped("verification_required", "The page contains a verification step.");
-    const visibleFormFields = [...form.elements].filter(field => !field.disabled && visible(field));
+    const uploads = standard ? formResumeFields(form) : [];
+    if (standard && uploads.length !== 1) return stopped("other_document_required", "A single résumé field could not be verified.");
+    const visibleFormFields = [...form.elements].filter(field => !field.disabled && (visible(field) || uploads.includes(field)));
     const identity = new Set();
     let attached = false;
 
@@ -413,5 +455,5 @@
     check();
   }
 
-  globalThis.jobApplyForms = {fill, fillCars24, fillStandard, watch, confirmation, submitKeka, submitStandard};
+  globalThis.jobApplyForms = {fill, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard};
 })();
