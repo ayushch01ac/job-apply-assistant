@@ -155,3 +155,5 @@ button.text-button:hover { text-decoration: underline; }
 .event-text { display: block; overflow-wrap: anywhere; }
 .activity-open { margin-bottom: 4px; }
 @media (max-width: 670px) { .activity-heading { align-items: flex-start; flex-direction: column; } }
+
+#review-report { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow-y: auto; }

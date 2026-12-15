@@ -63,8 +63,9 @@ async function syncFeed() {
     }
     let opened = 0;
     const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => job.applicationMethod !== "email" && job.scheduled && !job.launched && job.status === "Queued").slice(0, 3);
+    const batchId = crypto.randomUUID();
     for (const job of toOpen) {
-      const runId = await startRun(job.id, "Scheduled", "open", "tab_opening", "Opening a match from the local queue.", {launched: true, status: "Needs review"});
+      const runId = await startRun(job.id, "Scheduled", "open", "tab_opening", "Opening a match from the local queue.", {launched: true, status: "Needs review"}, batchId);
       let tab;
       try {
         tab = await openJob(job, false, runId);
@@ -107,10 +108,10 @@ async function editJob(id, transform) {
   }
 }
 
-async function startRun(jobId, mode, stage, code, detail, changes = {}) {
+async function startRun(jobId, mode, stage, code, detail, changes = {}, batchId) {
   let runId;
   await editJob(jobId, job => {
-    const started = addRun(job, mode, {stage, state: "Running", code, detail});
+    const started = addRun(job, mode, {stage, state: "Running", code, detail}, undefined, batchId);
     runId = started.id;
     return {...started.change, ...changes};
   });

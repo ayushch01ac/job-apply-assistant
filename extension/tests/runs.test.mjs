@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {activityCsv, addEvent, addRun, applicationActivity, canInterrupt, lastEvent, normalizeRuns} from "../runs.mjs";
+import {reviewGroups, reviewText, activityCsv, addEvent, addRun, applicationActivity, canInterrupt, lastEvent, normalizeRuns} from "../runs.mjs";
 import {mergeJobs, normalizeJob} from "../model.mjs";
 
 test("activity strips contact-like field labels and exports one row per event", () => {
@@ -52,4 +52,17 @@ test("the activity list shows one row per application and keeps repeated attempt
 
   application.status = "Applied";
   assert.equal(applicationActivity([application])[0].status, "Applied");
+});
+
+test("review groups preserve sync identity and historical stops after confirmation", () => {
+  const batchId = crypto.randomUUID();
+  const event = {stage: "form", state: "Failed", code: "form_read_failed", detail: "Cannot read form."};
+  const job = normalizeJob({company: "Example", title: "Engineer", requisition: "TEST"});
+  for (const group of [batchId, batchId, undefined]) Object.assign(job, addRun(job, "Scheduled", event, undefined, group).change);
+  Object.assign(job, addEvent(job, job.runs[0].id, {...event, state: "Confirmed", stage: "confirmation", code: "employer_confirmed"}));
+  const groups = reviewGroups([normalizeJob(job)]);
+  assert.equal(groups.length, 2);
+  const report = reviewText(groups.find(group => group.key === batchId).entries);
+  assert.match(report, /form_read_failed \(2\)/);
+  assert.match(report, /latest outcome: Confirmed/);
 });

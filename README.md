@@ -63,6 +63,12 @@ If the desktop app cannot find Node, run `node -p "process.execPath"`. For the C
 - **Choose what happens automatically.** Queued autofill, résumé attachment, and data-processing consent each have their own control. **Review submission approval** lets you authorize a submission and optionally remember that employer on that site. Use **Clear employer approvals** to revoke saved approvals.
 - **Check the outcome.** Expand **Application activity** to see what happened. Complete login, CAPTCHA, or unanswered screening questions on the employer’s site. A recognized employer receipt marks a job **Applied**. You can also record the outcome manually.
 
+### Improve a failed application step
+
+In **Application activity → Review application runs**, select the latest run, an earlier run, or all runs. Each scheduled sync groups the applications it opened. Manual attempts and older attempts appear individually. The report updates as confirmations arrive and counts how many attempts encountered each stop reason.
+
+Choose **Copy diagnostic report** and paste it into your coding assistant with this request: “Identify the repeated technical failure, add a synthetic regression test, and fix it while preserving employer approvals and manual screening decisions.” Reload the extension after a fix and compare the next run. For an uncertain submission, check the employer receipt before retrying.
+
 ## Update or move the extension
 
 Your profile, résumé, and tracker history live in the browser profile where you installed the extension. To update, replace the files in the **same extension folder**, then click **Reload** on its card on the browser’s extensions page.

@@ -72,16 +72,16 @@ export function normalizeRuns(value) {
     if (!run || !uuid.test(run.id) || !modes.includes(run.mode) || !date(run.startedAt) ||
         !Array.isArray(run.events)) continue;
     const events = run.events.map(normalizeEvent).filter(Boolean);
-    if (events.length) runs.set(run.id, {id: run.id, mode: run.mode, startedAt: run.startedAt, events});
+    if (events.length) runs.set(run.id, {id: run.id, mode: run.mode, startedAt: run.startedAt, ...(uuid.test(run.batchId) ? {batchId: run.batchId} : {}), events});
   }
   return [...runs.values()];
 }
 
-export function addRun(job, mode, first, now = new Date().toISOString()) {
+export function addRun(job, mode, first, now = new Date().toISOString(), batchId) {
   const id = crypto.randomUUID();
   const event = normalizeEvent({...first, at: now});
   if (!event || !modes.includes(mode)) throw new Error("Invalid application run.");
-  return {change: {runs: [...(job.runs ?? []), {id, mode, startedAt: now, events: [event]}]}, id};
+  return {change: {runs: [...(job.runs ?? []), {id, mode, startedAt: now, ...(batchId ? {batchId} : {}), events: [event]}]}, id};
 }
 
 export function addEvent(job, runId, next, now = new Date().toISOString()) {
@@ -122,4 +122,39 @@ export function activityCsv(jobs) {
     }
   }
   return rows.map(row => row.map(csvCell).join(",")).join("\r\n") + "\r\n";
+}
+
+export function reviewGroups(jobs) {
+  const groups = new Map();
+  for (const job of jobs) {
+    for (const run of job.runs ?? []) {
+      if (!lastEvent(run)) continue;
+      const key = run.batchId ?? run.id;
+      const group = groups.get(key) ?? {key, label: run.batchId ? "Scheduled sync" : run.mode + " attempt", at: run.startedAt, entries: []};
+      group.entries.push({job, run});
+      if (Date.parse(run.startedAt) < Date.parse(group.at)) group.at = run.startedAt;
+      groups.set(key, group);
+    }
+  }
+  return [...groups.values()].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+export function reviewText(entries) {
+  const counts = new Map();
+  const rows = entries.map(({job, run}) => {
+    const last = lastEvent(run);
+    const stops = run.events.filter(event => ["Failed", "Needs review"].includes(event.state) || event.code === "submission_result_unknown");
+    for (const code of new Set(stops.map(event => event.code))) counts.set(code, (counts.get(code) ?? 0) + 1);
+    const lines = [`${job.company} · ${job.title} · ${job.requisition || job.id}`,
+      `${run.mode} · ${run.startedAt} · latest outcome: ${last.state} (${last.code})`];
+    for (const event of stops) {
+      const fields = event.fields?.length ? " · Fields: " + safeFieldNames(event.fields).join(", ") : "";
+      lines.push(`  ${stages[event.stage]} · ${event.code} · ${event.detail}${fields}`);
+    }
+    return lines.join("\n");
+  });
+  const reasons = [...counts].sort((a, b) => b[1] - a[1]).map(([code, n]) => `${code} (${n})`);
+  return [`Application review · ${entries.length} attempt(s)`,
+    reasons.length ? "Recorded stops by attempt: " + reasons.join(", ") : "No stop recorded.",
+    ...rows].join("\n\n");
 }
