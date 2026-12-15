@@ -1,0 +1,10 @@
+.DS_Store
+node_modules/
+.env
+.env.*
+*.pdf
+*.zip
+*pairing-token*
+shortlist.json*
+job-apply-tracker.json
+job-apply-activity.csv

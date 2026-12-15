@@ -1,0 +1,330 @@
+import {request} from "./bridge.mjs";
+import {statuses} from "./model.mjs";
+import {feedOrigin} from "./feed.mjs";
+import {activityCsv, applicationActivity, lastEvent, methodOf, stages} from "./runs.mjs";
+
+const find = id => document.getElementById(id);
+const element = (tag, text, className) => {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+};
+let jobs = [];
+let filter = "Queued";
+let syncEnabled = false;
+let bridgePaired = false;
+
+function show(message, error = false) {
+  const output = find("message");
+  output.hidden = false;
+  output.textContent = message;
+  output.classList.toggle("error", error);
+}
+
+function run(action) {
+  return async event => {
+    event.preventDefault();
+    const control = event.submitter ?? event.currentTarget;
+    control.disabled = true;
+    try { await action(event); }
+    catch (error) { show(error.message, true); }
+    finally {
+      control.disabled = false;
+      find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
+      if (jobs.length === 0) find("export").disabled = true;
+    }
+  };
+}
+
+async function openJob(job) {
+  if (job) await request("openJob", {jobId: job.id});
+}
+
+function jobRow(job) {
+  const row = element("article", "", "job-row");
+  const body = element("div");
+  body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
+  if (job.appliedDate || job.evidence) {
+    const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
+    body.append(element("p", details.join(" · "), "evidence"));
+  }
+  const actions = element("div", "", "row-actions");
+  if (["Queued", "Needs review"].includes(job.status) && job.url) {
+    const open = element("button", "Open", "secondary");
+    open.type = "button";
+    open.addEventListener("click", run(() => openJob(job)));
+    actions.append(open);
+  }
+  const status = element("select", "", "status-select");
+  status.setAttribute("aria-label", `Status for ${job.title} at ${job.company}`);
+  for (const value of statuses) {
+    const option = element("option", value);
+    option.value = value;
+    status.append(option);
+  }
+  status.value = job.status;
+  status.addEventListener("change", run(async () => {
+    try {
+      const update = await request("jobStatus", {jobId: job.id, status: status.value});
+      setJobs(update.jobs);
+      show(`${job.company} marked ${status.value.toLowerCase()}.`);
+    } catch (error) {
+      status.value = job.status;
+      throw error;
+    }
+  }));
+  actions.append(status);
+  row.append(body, actions);
+  return row;
+}
+
+const timeLabel = new Intl.DateTimeFormat("en-IN", {
+  dateStyle: "medium", timeStyle: "short"
+});
+
+function attemptRow(attempt, expanded) {
+  const last = lastEvent(attempt);
+  const isAutomatic = last.state === "Confirmed" && methodOf(attempt) === "Automatic";
+  const outcome = isAutomatic ? "Automatically applied" : last.state;
+  const row = element("details", "", "activity-attempt");
+  row.dataset.run = attempt.id;
+  row.open = expanded.has(attempt.id);
+  const header = element("summary");
+  const label = element("span", "", "activity-role");
+  label.append(element("strong", [attempt.mode + " attempt", timeLabel.format(new Date(last.at))].join(" · ")),
+    element("span", stages[last.stage], "muted"));
+  header.append(label, element("span", outcome, isAutomatic ? "activity-result applied-result" : "activity-result"));
+  row.append(header);
+  const events = element("ol", "", "activity-events");
+  for (const event of attempt.events) {
+    const item = element("li");
+    item.append(element("strong", timeLabel.format(new Date(event.at)) + " · " + stages[event.stage]),
+      element("span", event.detail, "event-text"),
+      element("code", event.code));
+    if (event.fields.length) item.append(element("span", "Fields: " + event.fields.join(", "), "event-text muted"));
+    events.append(item);
+  }
+  row.append(events);
+  return row;
+}
+
+function activityRow({job, attempts, status}, expandedJobs, expandedAttempts) {
+  const row = element("details", "", "activity-row");
+  row.dataset.job = job.id;
+  row.open = expandedJobs.has(job.id);
+  const header = element("summary");
+  const label = element("span", "", "activity-role");
+  const count = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
+  const latest = lastEvent(attempts[0]);
+  label.append(element("strong", [job.company, job.title].join(" · ")),
+    element("span", [job.requisition, count, `Last activity ${timeLabel.format(new Date(latest.at))}`].filter(Boolean).join(" · "), "muted"));
+  const submitted = ["Applied", "Automatically applied"].includes(status);
+  header.append(label, element("span", status, submitted ? "activity-result applied-result" : "activity-result"));
+  row.append(header, element("p", latest.detail, "activity-detail"));
+  if (latest.fields.length) row.append(element("p", "Fields: " + latest.fields.join(", "), "activity-detail muted"));
+  const list = element("div", "", "activity-attempts");
+  list.append(...attempts.map(attempt => attemptRow(attempt, expandedAttempts)));
+  row.append(list);
+  if (["Queued", "Needs review"].includes(job.status) && job.url) {
+    const resume = element("button", "Open in Brave", "secondary activity-open");
+    resume.type = "button";
+    resume.addEventListener("click", run(() => openJob(job)));
+    row.append(resume);
+  }
+  return row;
+}
+
+function renderActivity() {
+  const container = find("activity");
+  const expandedJobs = new Set([...container.querySelectorAll("details[data-job][open]")].map(row => row.dataset.job));
+  const expandedAttempts = new Set([...container.querySelectorAll("details[data-run][open]")].map(row => row.dataset.run));
+  const applications = applicationActivity(jobs);
+  const total = `${applications.length} ${applications.length === 1 ? "application" : "applications"} with activity`;
+  const counts = ["Automatically applied", "Needs review", "Failed", "Awaiting confirmation"].flatMap(status => {
+    const count = applications.filter(application => application.status === status).length;
+    return count ? [`${count} ${status.toLowerCase()}`] : [];
+  });
+  find("activity-summary").textContent = [total, ...counts].join(" · ");
+  find("export-activity").disabled = !applications.length;
+  const selection = find("activity-filter").value;
+  const visible = selection === "all" ? applications : applications.filter(application => application.status === selection);
+  container.replaceChildren(...visible.map(application => activityRow(application, expandedJobs, expandedAttempts)));
+  if (!visible.length) container.append(element("p", "No activity in this view.", "empty muted"));
+}
+
+function render() {
+  const counts = Object.fromEntries(statuses.map(status => [status, 0]));
+  for (const job of jobs) counts[job.status]++;
+  find("summary").textContent = `${counts.Queued} queued · ${counts["Needs review"]} to review · ${counts.Applied} applied · ${counts.Closed} closed`;
+  find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
+  find("export").disabled = jobs.length === 0;
+  renderActivity();
+  const list = find("jobs");
+  const visible = filter === "All" ? jobs : jobs.filter(job => job.status === filter);
+  list.replaceChildren(...visible.map(jobRow));
+  if (!visible.length) {
+    const message = filter === "Queued" ? "Your queue is empty. Import the next shortlist or add a job below." : "No applications in this view.";
+    list.append(element("p", message, "empty muted"));
+  }
+}
+
+function setJobs(value) {
+  jobs = value;
+  render();
+}
+
+function setSync(sync = {}) {
+  syncEnabled = sync.enabled;
+  bridgePaired = sync.paired ?? bridgePaired;
+  find("pair-bridge").hidden = bridgePaired;
+  find("sync-toggle").hidden = !bridgePaired;
+  find("disconnect-bridge").hidden = !bridgePaired;
+  find("sync-toggle").textContent = syncEnabled ? "Pause imports" : "Enable imports";
+  find("sync-now").disabled = !syncEnabled;
+  const when = sync.lastSync
+    ? timeLabel.format(new Date(sync.lastSync)) : "";
+  const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
+    : bridgePaired ? "Local bridge connected." : "";
+  find("sync-status").textContent = sync.error || summary;
+  find("cars24-status").textContent = sync.cars24Autofill ? "CARS24 contact autofill is enabled." : "";
+  find("clear-cars24").hidden = !sync.cars24Autofill;
+}
+
+function setEmployers(approved = []) {
+  find("employer-count").textContent = approved.length
+    ? `Automatic submission approved for ${approved.map(item => item.company).join(", ")}.`
+    : "Approve an employer from its queued application using the extension button.";
+  find("revoke-employers").hidden = !approved.length;
+}
+
+find("pair-bridge").addEventListener("submit", run(async () => {
+  if (!await chrome.permissions.request({origins: [feedOrigin]})) return;
+  const field = find("pairing-token");
+  const result = await request("pairBridge", {token: field.value.trim()});
+  field.value = "";
+  setSync(result.sync);
+  await request("syncFeed");
+}));
+find("disconnect-bridge").addEventListener("click", run(async () => {
+  const result = await request("disconnectBridge");
+  setSync(result.sync);
+  await chrome.permissions.remove({origins: [feedOrigin]});
+  show("Local bridge disconnected.");
+}));
+find("copy-prompt").addEventListener("click", run(async () => {
+  await navigator.clipboard.writeText(`Find up to three current jobs that fit the résumé or skills summary I provide. Ask me for my role, location and level preferences if missing. Prioritize employer career pages and verify each direct HTTPS apply URL. Use only public job metadata. If the Job Apply Queue tool is available, call queue_jobs with company, title, location, requisition, and url for each verified job. Otherwise return a single JSON object with a jobs array and those five fields so I can paste it into the extension. Leave unknown requisition IDs blank. Do not send messages or submit applications.`);
+  show("Job-search prompt copied.");
+}));
+
+find("sync-toggle").addEventListener("click", async () => {
+  find("sync-toggle").disabled = true;
+  try {
+    const result = await request("setSync", {enabled: !syncEnabled});
+    setSync(result.sync);
+    if (result.sync.enabled) await request("syncFeed");
+  } catch (error) {
+    show(error.message, true);
+  } finally {
+    find("sync-toggle").disabled = false;
+  }
+});
+find("sync-now").addEventListener("click", run(async () => {
+  const result = await request("syncFeed");
+  show(`Synced · ${result.added} added · ${result.opened} tabs opened.`);
+}));
+find("revoke-employers").addEventListener("click", run(async () => {
+  const result = await request("revokeEmployers");
+  setEmployers(result.approvedEmployers);
+  setSync(result.sync);
+  show("Employer submission approvals cleared.");
+}));
+find("clear-cars24").addEventListener("click", run(async () => {
+  const result = await request("disableCars24");
+  setSync(result.sync);
+  show("CARS24 contact autofill turned off.");
+}));
+
+function setResume(name) {
+  find("resume-label").textContent = name || "No PDF saved.";
+  find("remove-resume").hidden = !name;
+}
+
+async function importBatch(batch) {
+  const result = await request("importJobs", {batch});
+  setJobs(result.jobs);
+  show(`Added ${result.added} · ${result.duplicates} already tracked.`);
+}
+
+find("filters").addEventListener("click", event => {
+  const button = event.target.closest("button[data-status]");
+  if (!button) return;
+  filter = button.dataset.status;
+  for (const choice of find("filters").querySelectorAll("button")) {
+    choice.setAttribute("aria-pressed", String(choice === button));
+  }
+  render();
+});
+
+find("next").addEventListener("click", run(() => openJob(jobs.find(job => ["Queued", "Needs review"].includes(job.status) && job.url))));
+find("import").addEventListener("submit", run(async event => {
+  await importBatch(find("batch").value);
+  event.target.reset();
+}));
+find("single").addEventListener("submit", run(async event => {
+  await importBatch(JSON.stringify([Object.fromEntries(new FormData(event.target))]));
+  event.target.reset();
+}));
+find("profile").addEventListener("submit", run(async event => {
+  await request("saveProfile", {profile: Object.fromEntries(new FormData(event.target))});
+  show("Autofill profile saved.");
+}));
+find("resume").addEventListener("change", run(async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (file.size > 3 * 1024 * 1024 || !/\.pdf$/i.test(file.name)) throw new Error("Choose a PDF résumé of 3 MB or less.");
+  const data = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => resolve(reader.result.split(",")[1]));
+    reader.addEventListener("error", () => reject(reader.error));
+    reader.readAsDataURL(file);
+  });
+  setResume((await request("saveResume", {resume: {name: file.name, data}})).resumeName);
+  show("PDF saved in this browser profile.");
+}));
+find("remove-resume").addEventListener("click", run(async () => {
+  setResume((await request("removeResume")).resumeName);
+  find("resume").value = "";
+  show("Saved PDF removed.");
+}));
+function downloadFile(data, contentType, name) {
+  const url = URL.createObjectURL(new Blob([data], {type: contentType}));
+  const link = element("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+find("activity-filter").addEventListener("change", renderActivity);
+find("export-activity").addEventListener("click", () => downloadFile(activityCsv(jobs), "text/csv;charset=utf-8", "job-apply-activity.csv"));
+find("export").addEventListener("click", () => downloadFile(
+  JSON.stringify({version: 2, jobs}, null, 2), "application/json", "job-apply-tracker.json"
+));
+
+try {
+  const {jobs: initial, profile, resumeName, sync, approvedEmployers} = await request("state");
+  setJobs(initial);
+  for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
+  setResume(resumeName);
+  setSync(sync);
+  setEmployers(approvedEmployers);
+  chrome.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    if (changes.jobs) setJobs(changes.jobs.newValue ?? []);
+    if (changes.sync) setSync(changes.sync.newValue);
+    if (changes.approvedEmployers) setEmployers(changes.approvedEmployers.newValue);
+  });
+} catch (error) {
+  show(error.message, true);
+}

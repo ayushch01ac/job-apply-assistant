@@ -1,0 +1,187 @@
+import {combineRuns, normalizeRuns} from "./runs.mjs";
+
+export const defaultProfile = {
+  firstName: "",
+  lastName: "",
+  email: "",
+  phone: "",
+  city: "",
+  country: "",
+  linkedin: "",
+  github: "",
+  employer: "",
+  currentTitle: "",
+  joiningDate: "",
+  expectedCtcLpa: ""
+};
+
+export const statuses = ["Queued", "Needs review", "Applied", "Closed", "Skipped"];
+export const cars24Origin = "https://careers.cars24.com";
+
+export function webUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.port) return url;
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export function portal(value) {
+  const host = webUrl(value)?.hostname ?? "";
+  if (host.endsWith(".keka.com")) return "Keka";
+  if (host.endsWith(".myworkdayjobs.com")) return "Workday";
+  if (["job-boards.greenhouse.io", "boards.greenhouse.io"].includes(host)) return "Greenhouse";
+  if (["jobs.lever.co", "jobs.eu.lever.co"].includes(host)) return "Lever";
+  if (host === "jobs.ashbyhq.com") return "Ashby";
+  if (["jobs.smartrecruiters.com", "careers.smartrecruiters.com"].includes(host)) return "SmartRecruiters";
+  if (host === "careers.cars24.com") return "CARS24";
+  return "";
+}
+
+export function portalJobId(value) {
+  const url = webUrl(value);
+  if (!url) return "";
+  const path = url.pathname;
+  switch (portal(value)) {
+    case "Keka":
+      return path.match(/\/careers\/(?:applyjob|jobdetails|success)\/(\d+)/i)?.[1] ?? "";
+    case "Workday":
+      return path.match(/_([a-z0-9]+(?:-[a-z0-9]+)*\d|\d+)(?:\/|$)/i)?.[1] ?? "";
+    case "Greenhouse":
+      return path.match(/\/jobs\/(\d+)/i)?.[1] ?? url.searchParams.get("gh_jid") ?? "";
+    case "Lever":
+    case "Ashby":
+      return path.match(/\/([\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12})(?:\/|$)/i)?.[1] ?? "";
+    case "SmartRecruiters":
+      return path.match(/\/(\d{10,})(?:[-/]|$)/)?.[1] ?? "";
+    case "CARS24": {
+      const ids = url.searchParams.getAll("id");
+      return /^\/builder-product-engineering\/?$/.test(path) && ids.length === 1 && /^[a-f\d]{14}$/i.test(ids[0])
+        ? ids[0] : "";
+    }
+    default:
+      return "";
+  }
+}
+
+function clean(value, maxLength = 250) {
+  return typeof value === "string" ? value.trim().slice(0, maxLength) : "";
+}
+
+function cmp(value) {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, "");
+}
+
+function companyKey(value) {
+  return cmp(value.replace(/\s+(?:private limited|pvt\.?\s+ltd\.?|limited|ltd\.?|llp|inc\.?)$/i, ""));
+}
+
+function canonical(value) {
+  const url = webUrl(value);
+  if (!url) return "";
+  const platform = portal(value);
+  const req = portalJobId(value);
+  if (platform && req) return `${url.hostname}/${cmp(req)}`;
+  if (url.hostname.endsWith(".linkedin.com")) {
+    const id = url.pathname.match(/\/jobs\/view\/(?:[^/]+-)?(\d+)\/?$/i)?.[1];
+    if (id) return `linkedin.com/jobs/view/${id}`;
+  }
+  const relevant = [...url.searchParams].filter(([key]) =>
+    !key.startsWith("utm_") && !["source", "gh_src", "ref", "trk"].includes(key.toLowerCase())
+  ).sort(([a], [b]) => a.localeCompare(b));
+  const query = new URLSearchParams(relevant).toString();
+  return url.hostname + url.pathname.replace(/\/$/, "") + (query ? "?" + query : "");
+}
+
+function sameJob(a, b) {
+  const aUrl = canonical(a.url);
+  if (aUrl && aUrl === canonical(b.url)) return true;
+  const aIds = [a.requisition, portalJobId(a.url), ...a.aliases].map(cmp).filter(Boolean);
+  const bIds = [b.requisition, portalJobId(b.url), ...b.aliases].map(cmp).filter(Boolean);
+  return companyKey(a.company) === companyKey(b.company) && aIds.some(id => bIds.includes(id));
+}
+
+export function todayLocal(now = new Date(), timeZone) {
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone, year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(now);
+  const fields = Object.fromEntries(parts.map(({type, value}) => [type, value]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
+export function normalizeJob(input) {
+  if (!input || typeof input !== "object") throw new Error("Each job needs a company and title.");
+  const company = clean(input.company);
+  const title = clean(input.title);
+  const requisition = clean(input.requisition);
+  const url = clean(input.url, 2000);
+  if (!company || !title) throw new Error("Each job needs a company and title.");
+  if (url && !webUrl(url)) throw new Error(`Use a valid HTTPS application link for ${company}.`);
+  if (/\/careers\/success\//i.test(webUrl(url)?.pathname ?? "")) {
+    throw new Error(`Use the application listing for ${company}, before the confirmation page.`);
+  }
+  if (!url && !requisition) throw new Error(`Add a requisition ID or application link for ${company}.`);
+  return {
+    id: /^[\da-f-]{36}$/i.test(input.id ?? "") ? input.id : crypto.randomUUID(),
+    company, title, requisition, url,
+    location: clean(input.location),
+    aliases: Array.isArray(input.aliases) ? input.aliases.map(value => clean(value)).filter(Boolean).slice(0, 15) : [],
+    status: statuses.includes(input.status) ? input.status : "Queued",
+    appliedDate: typeof input.appliedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.appliedDate) ? input.appliedDate : "",
+    evidence: clean(input.evidence, 500),
+    scheduled: input.scheduled === true,
+    launched: input.launched === true,
+    runs: normalizeRuns(input.runs)
+  };
+}
+
+export function mergeJobs(existing, inputs) {
+  const jobs = [...existing];
+  let added = 0;
+  let duplicates = 0;
+  for (const raw of inputs) {
+    const job = normalizeJob(raw);
+    const index = jobs.findIndex(saved => sameJob(saved, job));
+    if (index < 0) {
+      jobs.push(jobs.some(saved => saved.id === job.id) ? { ...job, id: crypto.randomUUID() } : job);
+      added++;
+      continue;
+    }
+    const saved = jobs[index];
+    jobs[index] = {
+      ...saved,
+      url: saved.url || job.url,
+      requisition: saved.requisition || job.requisition,
+      aliases: [...new Set([...saved.aliases, ...job.aliases])].slice(0, 15),
+      runs: combineRuns(saved.runs, job.runs)
+    };
+    duplicates++;
+  }
+  return { jobs, added, duplicates };
+}
+
+export function parseBatch(raw) {
+  const source = raw.trim().replace(/^```(?:tsv|text|json)?\s*\n([\s\S]*?)\n```$/i, "$1");
+  if (!source) throw new Error("Paste a job batch or a tracker backup.");
+  if (source.length > 4_000_000) throw new Error("This import is too large.");
+  if (source.startsWith("[") || source.startsWith("{")) {
+    const value = JSON.parse(source);
+    const jobs = Array.isArray(value) ? value : value.jobs;
+    if (!Array.isArray(jobs) || jobs.length === 0) throw new Error("No jobs were found in the JSON.");
+    return jobs;
+  }
+  const rows = source.split(/\r?\n/).filter(line => line.trim());
+  if (rows[0].split("\t")[0].trim().toLowerCase() === "company") rows.shift();
+  if (!rows.length) throw new Error("No jobs were found in the batch.");
+  return rows.map(line => {
+    const [company, title, location, requisition, url] = line.split("\t").map(value => value.trim());
+    if (!url) throw new Error("Use five tab-separated columns: Company, Role, Location, Requisition, Apply URL.");
+    return {company, title, location, requisition, url};
+  });
+}
+
+export function normalizeProfile(values) {
+  return Object.fromEntries(Object.keys(defaultProfile).map(key => [key, clean(values?.[key])]));
+}

@@ -1,0 +1,216 @@
+import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+import {defaultProfile} from "../model.mjs";
+
+const source = readFileSync(new URL("../content.js", import.meta.url), "utf8");
+const fixtureProfile = {...defaultProfile, firstName: "Taylor", lastName: "Example", country: "India",
+  joiningDate: "2030-01-20", expectedCtcLpa: "20"};
+
+class Input {
+  constructor(label, options = {}) {
+    this.labels = [{textContent: label}];
+    this.type = "text";
+    this.events = [];
+    Object.assign(this, options);
+  }
+  get value() { return this.savedValue ?? ""; }
+  set value(value) { this.savedValue = value; }
+  getClientRects() { return [1]; }
+  closest() { return null; }
+  getAttribute() { return null; }
+  dispatchEvent(event) { this.events.push(event.type); }
+}
+
+function forms(fields = []) {
+  const context = vm.createContext({
+    document: {
+      querySelectorAll: () => fields,
+      querySelector: () => ({querySelectorAll: () => []})
+    },
+    getComputedStyle: () => ({visibility: "visible"}),
+    HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {}, Event
+  });
+  vm.runInContext(source, context);
+  return context.jobApplyForms;
+}
+
+test("fills explicit fields and preserves typed answers, salary units and unknown fields", () => {
+  const first = new Input("First name");
+  const last = new Input("Last name", {savedValue: "Typed"});
+  const mail = new Input("Email", {type: "email"});
+  const pay = new Input("Expected CTC", {required: true});
+  const payLpa = new Input("Expected CTC (LPA)", {type: "number"});
+  const currentPay = new Input("Current CTC (LPA)", {type: "number"});
+  const start = new Input("Earliest joining date", {type: "date"});
+  const ambiguous = new Input("Notice period", {required: true});
+  const consent = new Input("I agree to the terms", {type: "checkbox"});
+  const result = forms([first, last, mail, pay, payLpa, currentPay, start, ambiguous, consent])
+    .fill({...fixtureProfile, email: "taylor@example.org"}, null, false);
+  assert.equal(first.value, "Taylor");
+  assert.equal(last.value, "Typed");
+  assert.equal(mail.value, "taylor@example.org");
+  assert.equal(payLpa.value, "20");
+  assert.equal(pay.value, "");
+  assert.equal(currentPay.value, "");
+  assert.equal(start.value, "2030-01-20");
+  assert.equal(ambiguous.value, "");
+  assert.equal(consent.value, "");
+  assert.equal(result.filled, 4);
+  assert.deepEqual([...result.review], ["expected ctc", "notice period"]);
+  assert.deepEqual(first.events, ["input", "change"]);
+});
+
+test("a sign-in form gets no saved answers", () => {
+  const email = new Input("Email", {type: "email"});
+  const password = new Input("Password", {type: "password"});
+  assert.match(forms([email, password]).fill(defaultProfile, null, true).blocked, /signing in/);
+  assert.equal(email.value, "");
+});
+
+test("a job-details newsletter is not treated as an application", () => {
+  const email = new Input("Email", {type: "email"});
+  assert.match(forms([email]).fill(defaultProfile, null, false).blocked, /application form/);
+  assert.equal(email.value, "");
+});
+
+test("CARS24 fills Indian contact details, preserves manual answers and leaves consent alone", () => {
+  const name = new Input("Full name");
+  const email = new Input("Email ID", {type: "email", savedValue: "typed@example.net"});
+  const phone = new Input("Mobile number", {type: "tel"});
+  class Select extends Input {
+    get value() { return super.value; }
+    set value(value) { super.value = value; }
+  }
+  const country = new Select("Country code", {savedValue: "AU", options: [
+    {value: "AU", textContent: "+61 Australia"}, {value: "IN", textContent: "+91 India"}
+  ]});
+  const file = new Input("Upload résumé", {type: "file", files: [], accept: ".doc,.docx,.pdf", getClientRects: () => []});
+  const consent = new Input("Personal data consent", {type: "checkbox", checked: false});
+  const form = {querySelector(selector) {
+    if (selector.includes("#candidateName")) return name;
+    if (selector.includes("type=email")) return email;
+    if (selector.includes("type=tel")) return phone;
+    if (selector.includes("#candidateCountryCode")) return country;
+    if (selector.includes("#candidateResume")) return file;
+    if (selector.includes("#candidateConsent")) return consent;
+    return null;
+  }};
+  class Transfer {
+    files = [];
+    items = {add: file => this.files.push(file)};
+  }
+  const context = vm.createContext({document: {querySelector: selector => selector === "#applicationForm" ? form : null},
+    getComputedStyle: () => ({visibility: "visible"}), HTMLInputElement: Input,
+    HTMLTextAreaElement: class {}, HTMLSelectElement: Select, Event, DataTransfer: Transfer, File, atob});
+  vm.runInContext(source, context);
+  const profile = {...fixtureProfile, email: "saved@example.net", phone: "+91 98765-43210"};
+  const {fillCars24} = context.jobApplyForms;
+  const result = fillCars24(profile, null);
+  assert.equal(result.filled, 2);
+  assert.deepEqual([...result.review], ["Upload résumé", "Personal data consent"]);
+  assert.equal(name.value, "Taylor Example");
+  assert.equal(email.value, "typed@example.net");
+  assert.equal(country.value, "IN");
+  assert.equal(phone.value, "9876543210");
+  assert.deepEqual(country.events, ["input", "change"]);
+  assert.equal(file.files.length, 0);
+  assert.equal(consent.checked, false);
+
+  phone.value = "typed";
+  assert.equal(fillCars24(profile, {name: "Fixture.pdf", data: "JVBERi0="}).attached, true);
+  assert.equal(phone.value, "typed");
+  assert.equal(file.files[0].name, "Fixture.pdf");
+  assert.equal(consent.checked, false);
+});
+
+test("confirmation requires a matching Keka requisition or an explicit confirmation after a submit attempt", () => {
+  const {confirmation} = forms();
+  assert.equal(confirmation("Keka", "99085", "/careers/success/99085", []), true);
+  assert.equal(confirmation("Keka", "99085", "/careers/success/11111", []), false);
+  assert.equal(confirmation("Keka", "99085", "/careers/applyjob/99085", []), false);
+  assert.equal(confirmation("Workday", "R12692", "/apply", ["application submitted"], false), false);
+  assert.equal(confirmation("Workday", "R12692", "/apply", ["application incomplete"], true), false);
+  assert.equal(confirmation("Workday", "R12692", "/apply", ["application submitted"], true), true);
+  assert.equal(confirmation("Ashby", "abc", "/application", ["application submitted"], true), false);
+  assert.equal(confirmation("Standard form", "", "/receipt", ["application submitted"], false), false);
+  assert.equal(confirmation("Standard form", "", "/receipt", ["application submitted"], true), true);
+});
+
+test("an unfamiliar site's standard form submits its own answers and pauses before attaching when declarations are present", () => {
+  const name = new Input("Name");
+  const email = new Input("Email ID", {type: "email"});
+  const file = new Input("Upload résumé", {type: "file", files: [], accept: ".pdf"});
+  const marketingEmail = new Input("Email", {type: "email"});
+  const form = {
+    innerText: "I agree to the privacy policy",
+    elements: [name, email, file], getClientRects: () => [1], closest: () => null,
+    getAttribute: key => key === "method" ? "post" : null,
+    querySelector: () => null, querySelectorAll: selector => selector.startsWith("button") ? [button] : form.elements,
+    checkValidity: () => Boolean(email.value && name.value && file.files.length)
+  };
+  const newsletter = {getClientRects: () => [1], closest: () => null, querySelectorAll: () => [marketingEmail]};
+  let clicks = 0;
+  const button = new Input("Apply Now", {type: "submit", form, innerText: "Apply Now", click: () => clicks++});
+  class Transfer {
+    files = [];
+    items = {add: file => this.files.push(file)};
+  }
+  const context = vm.createContext({
+    document: {querySelectorAll: selector => selector === "form" ? [form, newsletter] : [], querySelector: () => null},
+    location: {href: "https://careers.example.net/apply/42", origin: "https://careers.example.net"},
+    getComputedStyle: () => ({visibility: "visible"}), HTMLInputElement: Input, HTMLTextAreaElement: class {},
+    HTMLSelectElement: class {}, Event, DataTransfer: Transfer, File, atob
+  });
+  vm.runInContext(source, context);
+  const profile = {...fixtureProfile, email: "candidate@example.net"};
+  const resume = {name: "Fixture.pdf", data: "JVBERi0="};
+  const {fillStandard, submitStandard} = context.jobApplyForms;
+  let result = fillStandard(profile, resume, true);
+  assert.equal(result.filled, 2);
+  assert.equal(result.submissionIssue.code, "declaration_required");
+  assert.equal(file.files.length, 0);
+  assert.equal(marketingEmail.value, "");
+  assert.equal(clicks, 0);
+  form.innerText = "Application";
+  form.getAttribute = key => key === "method" ? "get" : null;
+  assert.equal(fillStandard(profile, resume, true).submissionIssue.code, "unverified_submission_method");
+  form.getAttribute = key => key === "method" ? "post" : null;
+  result = fillStandard(profile, resume, true);
+  assert.equal(result.attached, true);
+  assert.equal(submitStandard(profile).clicked, true);
+  assert.equal(clicks, 1);
+});
+
+test("Keka auto-submit only clicks one fully verified form and stops at a declaration", () => {
+  const first = new Input("First name", {savedValue: fixtureProfile.firstName});
+  const last = new Input("Last name", {savedValue: fixtureProfile.lastName});
+  const email = new Input("Email", {type: "email", savedValue: "taylor@example.org"});
+  const resume = new Input("Résumé", {type: "file", files: [{name: "Resume.pdf"}]});
+  let clicks = 0;
+  const form = {
+    elements: [first, last, email, resume], innerText: "Application",
+    checkValidity: () => true, querySelector: () => null, getAttribute: () => null
+  };
+  const submitter = new Input("Submit", {innerText: "Submit", type: "submit", form, click: () => clicks++});
+  const root = {querySelectorAll: selector => selector.startsWith("form") ? [submitter] : [], querySelector: () => null};
+  const context = vm.createContext({
+    document: {querySelector: () => root},
+    location: {pathname: "/careers/applyjob/410", href: "https://fixture.keka.com/careers/applyjob/410", origin: "https://fixture.keka.com"},
+    getComputedStyle: () => ({visibility: "visible"}),
+    HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {}, Event
+  });
+  vm.runInContext(source, context);
+  const profile = {...fixtureProfile, email: "taylor@example.org"};
+  assert.equal(context.jobApplyForms.submitKeka(profile, "411").code, "requisition_mismatch");
+  form.innerText = "Application\nBy submitting you accept the privacy policy.";
+  assert.equal(context.jobApplyForms.submitKeka(profile, "410").code, "declaration_required");
+  assert.equal(clicks, 0);
+  form.innerText = "Application";
+  form.elements.push(new Input("Current CTC", {required: true}));
+  assert.equal(context.jobApplyForms.submitKeka(profile, "410").fields[0], "current ctc");
+  form.elements.pop();
+  assert.equal(context.jobApplyForms.submitKeka(profile, "410").clicked, true);
+  assert.equal(clicks, 1);
+});

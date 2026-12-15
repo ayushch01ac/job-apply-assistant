@@ -1,0 +1,14 @@
+{
+  "name": "job-apply-assistant",
+  "private": true,
+  "version": "0.5.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node bridge/server.mjs",
+    "test": "node --test extension/tests/*.test.mjs bridge/*.test.mjs",
+    "claude-config": "node bridge/claude-config.mjs"
+  }
+}

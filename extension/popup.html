@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Apply Assistant</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="popup.mjs"></script>
+</head>
+<body class="popup">
+  <div class="popup-heading">
+    <span class="brand" aria-hidden="true">JA</span>
+    <div>
+      <h1>Job Apply Assistant</h1>
+      <p id="context" class="muted">Checking this tab…</p>
+    </div>
+  </div>
+  <div class="popup-actions">
+    <button id="fill" type="button" disabled>Fill saved answers</button>
+    <button id="attach" type="button" class="secondary" disabled>Fill and attach saved PDF</button>
+    <button id="track" type="button" class="secondary" disabled>Watch for confirmation only</button>
+  </div>
+  <div id="cars24-autofill" hidden>
+    <p class="muted">Allow the extension to fill your saved name, email and phone on queued CARS24 applications. You review the résumé and consent and submit the form.</p>
+    <button id="enable-cars24" type="button" class="secondary">Enable CARS24 autofill and fill now</button>
+  </div>
+  <button id="review-submit" type="button" class="secondary" hidden>Review submission approval</button>
+  <dialog id="approval">
+    <h2>Authorize application</h2>
+    <p id="destination"></p>
+    <p>Fill saved contact details and applicable profile answers, including expected CTC when requested in LPA, and share your résumé PDF. The extension submits when it can verify the form and its destination.</p>
+    <label><input type="checkbox" id="remember-employer"> Allow future shortlisted applications to this employer on this exact website with the same saved profile and résumé.</label>
+    <div class="popup-actions">
+      <button type="button" id="confirm-submit">Authorize and run</button>
+      <button type="button" id="cancel-submit" class="secondary">Cancel</button>
+    </div>
+  </dialog>
+  <p id="result" class="message" role="status" hidden></p>
+  <button id="dashboard" type="button" class="text-button">Open application tracker</button>
+</body>
+</html>

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Job Apply Assistant</title>
+  <link rel="stylesheet" href="ui.css">
+  <script type="module" src="dashboard.mjs"></script>
+</head>
+<body class="dashboard">
+  <header class="topbar">
+    <div class="topbar-inner">
+      <span class="brand" aria-hidden="true">JA</span>
+      <span class="brand-name">Job Apply Assistant</span>
+      <button id="export" type="button" class="secondary">Export tracker</button>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="section-heading">
+      <div>
+        <h1>Applications</h1>
+        <p class="muted" id="summary">Loading your tracker…</p>
+      </div>
+      <button id="next" type="button">Open next application</button>
+    </section>
+
+    <p id="message" class="message" role="status" hidden></p>
+
+    <section class="card tracker" aria-label="Application tracker">
+      <div id="filters" class="filters" aria-label="Filter applications">
+        <button type="button" class="filter" data-status="Queued" aria-pressed="true">Queue</button>
+        <button type="button" class="filter" data-status="Needs review" aria-pressed="false">Needs review</button>
+        <button type="button" class="filter" data-status="Applied" aria-pressed="false">Applied</button>
+        <button type="button" class="filter" data-status="Closed" aria-pressed="false">Closed</button>
+        <button type="button" class="filter" data-status="Skipped" aria-pressed="false">Skipped</button>
+        <button type="button" class="filter" data-status="All" aria-pressed="false">All</button>
+      </div>
+      <div id="jobs"></div>
+    </section>
+
+    <section class="card sync-card" aria-labelledby="activity-heading">
+      <div class="activity-heading">
+        <div>
+          <h2 id="activity-heading">Application activity</h2>
+          <p id="activity-summary" class="muted"></p>
+        </div>
+        <div class="row-actions">
+          <select id="activity-filter" aria-label="Filter application activity" class="status-select">
+            <option value="all">All applications</option>
+            <option value="Automatically applied">Automatically applied</option>
+            <option value="Needs review">Needs review</option>
+            <option value="Failed">Failed</option>
+            <option value="Awaiting confirmation">Awaiting confirmation</option>
+          </select>
+          <button id="export-activity" type="button" class="secondary">Export CSV</button>
+        </div>
+      </div>
+      <div id="activity"></div>
+    </section>
+
+    <section class="card settings sync-card" aria-labelledby="sync-heading">
+      <h2 id="sync-heading">Connect ChatGPT or Claude</h2>
+      <p class="muted">Start the local bridge with <code>npm start</code>, pair this browser, then use the Job Apply Queue tool in your signed-in desktop assistant.</p>
+      <form id="pair-bridge">
+        <label for="pairing-token">Local pairing token</label>
+        <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
+        <button type="submit">Connect local bridge</button>
+      </form>
+      <div class="row-actions">
+        <button type="button" id="sync-toggle" hidden>Pause imports</button>
+        <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>
+        <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect</button>
+        <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
+      </div>
+      <p id="sync-status" class="muted" role="status"></p>
+      <p id="employer-count" class="muted"></p>
+      <button id="revoke-employers" type="button" class="secondary" hidden>Clear employer approvals</button>
+      <p id="cars24-status" class="muted"></p>
+      <button id="clear-cars24" type="button" class="secondary" hidden>Turn off CARS24 autofill</button>
+    </section>
+
+    <div class="settings-grid">
+      <section class="card settings">
+        <h2>Add a batch</h2>
+        <p class="muted">Paste the job search’s JSON block, TSV, or a tracker backup. Matching requisitions keep their existing status.</p>
+        <form id="import">
+          <label for="batch">Job batch</label>
+          <textarea id="batch" name="batch" rows="5" placeholder="Paste a TSV block or JSON" required></textarea>
+          <button type="submit">Import jobs</button>
+        </form>
+        <details>
+          <summary>Add one job</summary>
+          <form id="single">
+            <div class="form-grid">
+              <label>Company<input name="company" required></label>
+              <label>Role<input name="title" required></label>
+              <label>Location<input name="location"></label>
+              <label>Requisition<input name="requisition"></label>
+            </div>
+            <label>Apply URL<input name="url" type="url" placeholder="https://" required></label>
+            <button type="submit">Add job</button>
+          </form>
+        </details>
+      </section>
+      <section class="card settings">
+        <h2>Autofill profile</h2>
+        <p class="muted">Saved in this browser profile. The assistant can use a separate résumé you choose to share in chat.</p>
+        <form id="profile">
+          <div class="form-grid">
+            <label>First name<input name="firstName" autocomplete="off"></label>
+            <label>Last name<input name="lastName" autocomplete="off"></label>
+            <label>Email<input name="email" type="email" autocomplete="off"></label>
+            <label>Phone<input name="phone" type="tel" autocomplete="off"></label>
+            <label>City<input name="city"></label>
+            <label>Country<input name="country"></label>
+            <label>Current employer<input name="employer"></label>
+            <label>Current role<input name="currentTitle"></label>
+            <label>Earliest joining date<input name="joiningDate" type="date"></label>
+            <label>Expected annual CTC (LPA)<input name="expectedCtcLpa" type="number" min="0" step="0.1"></label>
+            <label>LinkedIn URL<input name="linkedin" type="url"></label>
+            <label>GitHub URL<input name="github" type="url"></label>
+          </div>
+          <button type="submit">Save profile</button>
+        </form>
+        <div class="resume-row">
+          <label for="resume">Résumé PDF (optional)</label>
+          <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
+          <p id="resume-label" class="muted">No PDF saved.</p>
+          <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

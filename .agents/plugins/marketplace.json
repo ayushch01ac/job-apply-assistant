@@ -1,0 +1,12 @@
+{
+  "name": "job-apply-assistant-local",
+  "plugins": [
+    {
+      "name": "job-apply-queue",
+      "source": {"source": "local", "path": "./plugins/job-apply-queue"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Productivity",
+      "interface": {"displayName": "Job Apply Queue"}
+    }
+  ]
+}
