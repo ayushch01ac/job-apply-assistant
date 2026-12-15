@@ -28,6 +28,7 @@ function showFill(outcome, action) {
   }
   const status = [];
   if (action !== "track") status.push(`Filled ${outcome.filled} fields.`);
+  if (outcome.consentChecked) status.push("Application data-processing consent checked.");
   if (action === "attach") status.push(outcome.attached ? "PDF attached." : "Check the résumé field.");
   if (outcome.review.length) status.push(`Needs review: ${outcome.review.join(", ")}.`);
   status.push(outcome.watching ? "Watching for employer confirmation." : "Record the submission in the tracker after you apply.");

@@ -87,9 +87,13 @@ test("an unfamiliar form with a hidden upload and split phone fills without a si
     {value: "AU", textContent: "+61 Australia"}, {value: "IN", textContent: "+91 India"}
   ]});
   const file = new Input("", {id: "candidateResume", type: "file", files: [], accept: ".doc,.docx,.pdf", getClientRects: () => []});
-  const consent = new Input("Personal data consent", {type: "checkbox", checked: false});
-  const fields = [name, email, phone, country, file, consent];
-  const form = {getClientRects: () => [1], closest: () => null, getAttribute: () => null,
+  const privacy = "I consent to the collection and processing of my personal data in accordance with the company's privacy policy.";
+  const consent = new Input(privacy, {type: "checkbox", checked: false, click() { this.checked = true; }});
+  const terms = new Input("I agree to the terms and consent to a background check.", {
+    type: "checkbox", checked: false, click() { this.checked = true; }
+  });
+  const fields = [name, email, phone, country, file, consent, terms];
+  const form = {elements: fields, getClientRects: () => [1], closest: () => null, getAttribute: () => null,
     querySelectorAll(selector) {
       if (selector === "input[type=file]") return [file];
       if (selector === "input, textarea, select") return fields;
@@ -111,7 +115,8 @@ test("an unfamiliar form with a hidden upload and split phone fills without a si
   const {fillStandard} = context.jobApplyForms;
   const result = fillStandard(profile, null, false);
   assert.equal(result.filled, 2);
-  assert.deepEqual([...result.review], ["Upload résumé", "personal data consent"]);
+  assert.equal(result.review[0], "Upload résumé");
+  assert.match(result.review[1], /collection and processing/);
   assert.equal(name.value, profile.firstName + " " + profile.lastName);
   assert.equal(email.value, "typed@example.net");
   assert.equal(country.value, "IN");
@@ -121,10 +126,13 @@ test("an unfamiliar form with a hidden upload and split phone fills without a si
   assert.equal(consent.checked, false);
 
   phone.value = "typed";
-  assert.equal(fillStandard(profile, {name: "Fixture.pdf", data: "JVBERi0="}, false).attached, true);
+  const withApproval = fillStandard(profile, {name: "Fixture.pdf", data: "JVBERi0="}, false, true);
+  assert.equal(withApproval.attached, true);
+  assert.equal(withApproval.consentChecked, true);
   assert.equal(phone.value, "typed");
   assert.equal(file.files[0].name, "Fixture.pdf");
-  assert.equal(consent.checked, false);
+  assert.equal(consent.checked, true);
+  assert.equal(terms.checked, false);
 });
 
 test("confirmation requires a matching Keka requisition or an explicit confirmation after a submit attempt", () => {
@@ -183,6 +191,20 @@ test("an unfamiliar site's standard form submits its own answers and pauses befo
   assert.equal(result.attached, true);
   assert.equal(submitStandard(profile).clicked, true);
   assert.equal(clicks, 1);
+
+  const privacy = "I consent to the processing of my personal data for this application in accordance with the privacy policy.";
+  const consent = new Input(privacy, {type: "checkbox", required: true, checked: false, click() { this.checked = true; }});
+  file.files = [];
+  form.innerText = privacy;
+  form.elements.push(consent);
+  assert.equal(fillStandard(profile, resume, true).submissionIssue.code, "consent_or_selection_required");
+  assert.equal(consent.checked, false);
+  const withConsent = fillStandard(profile, resume, true, true);
+  assert.equal(withConsent.consentChecked, true);
+  assert.equal(withConsent.attached, true);
+  assert.equal(submitStandard(profile, undefined, true).clicked, true);
+  assert.equal(clicks, 2);
+
 });
 
 test("Keka auto-submit only clicks one fully verified form and stops at a declaration", () => {

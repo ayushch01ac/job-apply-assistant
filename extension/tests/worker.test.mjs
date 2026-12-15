@@ -47,19 +47,19 @@ test("a queued role becomes applied only after matching evidence from the correc
     },
     scripting: {
       async executeScript(options) {
-        if (options.args?.length === 5 && typeof options.args[4] === "boolean") {
+        if (options.args?.length === 6 && typeof options.args[4] === "boolean") {
           standardFills.push(options.args);
           const attached = Boolean(options.args[2]);
           return [{result: {filled: 3, review: attached ? [] : ["Upload résumé", "Personal data consent"], attached}}];
         }
-        if (options.args?.length === 3) {
+        if (options.args?.length === 4 && typeof options.args[3] === "boolean") {
           standardSubmits.push(options.args);
           return [{result: {clicked: true}}];
         }
-        if (options.args?.length === 4 && typeof options.args[3] === "boolean") {
+        if (options.args?.length === 5 && typeof options.args[3] === "boolean") {
           return [{result: {filled: 2, review: [], attached: Boolean(options.args[2])}}];
         }
-        if (options.args?.length === 4 && typeof options.args[3] === "string") {
+        if (options.args?.length === 5 && typeof options.args[3] === "string") {
           if (options.args[2] === "412") {
             return [{result: {clicked: false, code: "screening_answer_required",
               detail: "A screening answer needs review.", fields: ["current ctc"]}}];
@@ -174,6 +174,8 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(standardFills.length, 1);
   assert.equal(standardFills[0][2], null);
   assert.equal(standardFills[0][4], false);
+  assert.equal(standardFills[0][5], false);
+  await send({type: "setResumeConsent", enabled: true});
   assert.deepEqual(lastEvent((await get(unfamiliar.requisition)).runs.at(-1)).fields, ["Upload résumé", "Personal data consent"]);
 
   const another = {...unfamiliar, company: "Second Employer", requisition: "test-007",
@@ -185,6 +187,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(standardFills.length, 2);
   assert.equal(standardFills[1][0], another.url);
   assert.equal(standardFills[1][2], null);
+  assert.equal(standardFills[1][5], true);
   assert.equal(ready.status, "Needs review");
   assert.equal(lastEvent(ready.runs[0]).code, "required_fields_unanswered");
   assert.equal((await send({type: "setQueuedAutofill", enabled: false})).sync.queuedAutofill, false);
@@ -227,4 +230,18 @@ test("a queued role becomes applied only after matching evidence from the correc
 
   assert.equal((await send({type: "disconnectBridge"})).sync.paired, false);
   await assert.rejects(send({type: "syncFeed"}), /Connect the local bridge/);
+
+  const passphrase = "a fixture passphrase";
+  await send({type: "saveProfile", profile: {firstName: "Backup Example"}});
+  const {file} = await send({type: "exportBackup", passphrase});
+  assert.doesNotMatch(file, /Backup Example|Resume.pdf|R99999/);
+  await chrome.storage.local.set({jobs: [], profile: {}, approvedEmployers: [], sync: {enabled: false}});
+  await chrome.storage.local.remove("resume");
+  const restored = await send({type: "restoreBackup", file, passphrase});
+  assert.equal(restored.profile.firstName, "Backup Example");
+  assert.equal(restored.resumeName, "Resume.pdf");
+  assert.equal(restored.jobs.find(job => job.requisition === "R99999").status, "Applied");
+  assert.equal(restored.sync.enabled, false);
+  assert.equal(restored.approvedEmployers.length, 0);
+
 });

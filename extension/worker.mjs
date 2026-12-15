@@ -1,3 +1,4 @@
+import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, feedAlarm, feedOrigin} from "./feed.mjs";
 import {queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
@@ -250,13 +251,17 @@ async function publicState() {
 }
 
 async function saveResume(resume) {
-  if (typeof resume?.name !== "string" || !/\.pdf$/i.test(resume.name) ||
-      typeof resume.data !== "string" || resume.data.length > 4 * 1024 * 1024 ||
-      !atob(resume.data.slice(0, 8)).startsWith("%PDF-")) {
-    throw new Error("Choose a PDF résumé of 3 MB or less.");
-  }
-  await chrome.storage.local.set({resume: {name: resume.name.slice(0, 180), data: resume.data}});
+  await chrome.storage.local.set({resume: validateResume(resume)});
   return publicState();
+}
+
+async function restoreTracker(file, passphrase) {
+  const snapshot = await decryptBackup(file, passphrase);
+  const state = await getState();
+  const {profile} = await chrome.storage.local.get("profile");
+  const {values, added, duplicates} = restoreBackup({...state, profile}, snapshot);
+  await chrome.storage.local.set(values);
+  return {...await publicState(), added, duplicates};
 }
 
 async function changeStatus(jobId, status, evidence = "Manually recorded in the tracker.") {
@@ -292,6 +297,10 @@ async function changeState(message) {
   switch (message.type) {
     case "state":
       return publicState();
+    case "exportBackup":
+      return {file: await encryptBackup(await getState(), message.passphrase)};
+    case "restoreBackup":
+      return restoreTracker(message.file, message.passphrase);
     case "saveProfile":
       await chrome.storage.local.set({profile: normalizeProfile(message.profile)});
       return publicState();
@@ -329,6 +338,9 @@ async function changeState(message) {
       return syncFeed();
     case "revokeEmployers":
       await chrome.storage.local.remove("approvedEmployers");
+      return publicState();
+    case "setResumeConsent":
+      await savePreferences({resumeConsent: message.enabled === true});
       return publicState();
     case "setQueuedAutofill": {
       if (message.enabled && !await chrome.permissions.contains({origins: [queuedAutofillOrigin]})) {
@@ -444,6 +456,7 @@ async function fillTab(tabId, options) {
     return stop("authorization", "exact_requisition_not_approved", "Approve the exact role from its queued application tab.");
   }
 
+  const allowConsent = reviewable(job) && exactPage(job, url) && (await preferences()).resumeConsent === true;
   let result;
   try {
     await update("form", "Running", "reading_form", "Reading the employer’s application form.");
@@ -452,24 +465,24 @@ async function fillTab(tabId, options) {
     const resumeToAttach = options.attach ? resume : null;
     const [run] = standard ? await chrome.scripting.executeScript({
       target,
-      func: async (expectedUrl, profile, pdf, fillRequested, autoSubmit) => {
+      func: async (expectedUrl, profile, pdf, fillRequested, autoSubmit, allowConsent) => {
         if (fillRequested && location.href === expectedUrl) await globalThis.jobApplyForms.waitForForm();
         if (location.href !== expectedUrl) {
           return {blocked: "The tab moved away from the selected application.", code: "requisition_or_origin_changed"};
         }
         if (!fillRequested) return {filled: 0, attached: false, review: []};
-        return globalThis.jobApplyForms.fillStandard(profile, pdf, autoSubmit);
+        return globalThis.jobApplyForms.fillStandard(profile, pdf, autoSubmit, allowConsent);
       },
-      args: [pageUrl(url), profile, resumeToAttach, options.fill, Boolean(options.submit)]
+      args: [pageUrl(url), profile, resumeToAttach, options.fill, Boolean(options.submit), allowConsent]
     }) : await chrome.scripting.executeScript({
       target,
-      func: (origin, profile, resume, fillRequested) => {
-        if (location.origin !== origin) return {blocked: "The tab moved to a different website.", code: "employer_origin_changed"};
+      func: (expectedUrl, profile, resume, fillRequested, allowConsent) => {
+        if (location.origin !== new URL(expectedUrl).origin) return {blocked: "The tab moved to a different website.", code: "employer_origin_changed"};
         if (!fillRequested) return {filled: 0, attached: false, review: []};
         const explicitApplyPath = /\/(?:applyjob|apply|application)(?:\/|$)/i.test(location.pathname);
-        return globalThis.jobApplyForms.fill(profile, resume, explicitApplyPath);
+        return globalThis.jobApplyForms.fillKnown(profile, resume, explicitApplyPath, allowConsent && location.href === expectedUrl);
       },
-      args: [url.origin, profile, resumeToAttach, options.fill]
+      args: [pageUrl(url), profile, resumeToAttach, options.fill, allowConsent]
     });
     result = run?.result;
   } catch {
@@ -481,6 +494,7 @@ async function fillTab(tabId, options) {
   if (options.fill) {
     await update("autofill", "Running", "answers_filled", `Filled ${result.filled} saved fields.`, result.review);
   }
+  if (result.consentChecked) await update("validation", "Running", "resume_processing_consented", "Checked the approved application data-processing consent.");
   if (options.attach && result.attached) await update("resume", "Running", "resume_attached", "The form accepted the selected PDF.");
 
   if (!reviewable(job) || !(standard ? exactPage(job, url) : compatibleJob(job, url)) ||
@@ -533,16 +547,16 @@ async function fillTab(tabId, options) {
   try {
     const [response] = standard ? await chrome.scripting.executeScript({
       target: {tabId},
-      func: (expectedUrl, profile, token) => location.href === expectedUrl
-        ? globalThis.jobApplyForms.submitStandard(profile, token)
+      func: (expectedUrl, profile, token, allowConsent) => location.href === expectedUrl
+        ? globalThis.jobApplyForms.submitStandard(profile, token, allowConsent)
         : {clicked: false, code: "requisition_or_origin_changed", detail: "The tab moved away from the selected application."},
-      args: [pageUrl(url), profile, watch.token]
+      args: [pageUrl(url), profile, watch.token, allowConsent]
     }) : await chrome.scripting.executeScript({
       target: {tabId},
-      func: (origin, profile, requisition, token) => location.origin === origin
-        ? globalThis.jobApplyForms.submitKeka(profile, requisition, token)
+      func: (origin, profile, requisition, token, allowConsent) => location.origin === origin
+        ? globalThis.jobApplyForms.submitKeka(profile, requisition, token, allowConsent)
         : {clicked: false, code: "employer_origin_changed", detail: "The application moved to a different website."},
-      args: [url.origin, profile, watch.requisition, watch.token]
+      args: [url.origin, profile, watch.requisition, watch.token, allowConsent]
     });
     attempt = response?.result;
   } catch {
@@ -554,6 +568,7 @@ async function fillTab(tabId, options) {
     await update("submission", "Awaiting confirmation", "submission_result_unknown", reason, [], {evidence: reason});
     return {...result, watching: true, reason};
   }
+  if (attempt.consentChecked) await update("validation", "Running", "resume_processing_consented", "Checked the approved application data-processing consent.");
   if (!attempt.clicked) {
     await saveContext(tabId, watch);
     const stage = attempt.code === "submit_control_not_unique" || attempt.code === "submit_origin_mismatch" ? "submission" : "validation";

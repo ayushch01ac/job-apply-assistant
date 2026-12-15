@@ -80,6 +80,26 @@
       <button id="queued-autofill" type="button" class="secondary" aria-describedby="queued-autofill-description" aria-pressed="false">Enable queued autofill</button>
     </section>
 
+    <section class="card settings sync-card" aria-labelledby="privacy-heading">
+      <h2 id="privacy-heading">Application consent</h2>
+      <p id="consent-description" class="muted">Allow the extension to check a clear consent box for processing your résumé or personal data for a queued application. Other agreements need review.</p>
+      <button id="resume-consent" type="button" class="secondary" aria-describedby="consent-description" aria-pressed="false">Allow application data-processing consent</button>
+    </section>
+
+    <details class="card settings sync-card">
+      <summary>Back up or move to another install</summary>
+      <p class="muted">Move your profile, résumé and application history with a passphrase-protected file. Keep the file and passphrase separately.</p>
+      <label for="backup-passphrase">Backup passphrase</label>
+      <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="10" maxlength="128" aria-describedby="backup-hint">
+      <p id="backup-hint" class="muted">Use at least 10 characters. Enter the same passphrase when restoring.</p>
+      <button id="export-backup" type="button" class="secondary">Export encrypted backup</button>
+      <div class="resume-row">
+        <label for="backup-file">Encrypted backup file</label>
+        <input id="backup-file" type="file" accept=".ja-backup,application/json">
+        <button id="restore-backup" type="button" class="secondary">Restore backup</button>
+      </div>
+    </details>
+
     <div class="settings-grid">
       <section class="card settings">
         <h2>Add a batch</h2>

@@ -1,3 +1,4 @@
+import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {queuedAutofillOrigin, statuses} from "./model.mjs";
 import {feedOrigin} from "./feed.mjs";
@@ -14,6 +15,7 @@ let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
 let queuedAutofill = false;
+let resumeConsent = false;
 let bridgePaired = false;
 
 function show(message, error = false) {
@@ -188,6 +190,9 @@ function setSync(sync = {}) {
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
     : bridgePaired ? "Local bridge connected." : "";
   find("sync-status").textContent = sync.error || summary;
+  resumeConsent = sync.resumeConsent === true;
+  find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
+  find("resume-consent").setAttribute("aria-pressed", String(resumeConsent));
   queuedAutofill = sync.queuedAutofill === true;
   find("queued-autofill").textContent = queuedAutofill ? "Turn off queued autofill" : "Enable queued autofill";
   find("queued-autofill").setAttribute("aria-pressed", String(queuedAutofill));
@@ -252,6 +257,16 @@ find("queued-autofill").addEventListener("click", run(async () => {
 }));
 
 
+find("resume-consent").addEventListener("click", run(async () => {
+  const result = await request("setResumeConsent", {enabled: !resumeConsent});
+  setSync(result.sync);
+  show(result.sync.resumeConsent ? "Application data-processing consent enabled." : "Application data-processing consent turned off.");
+}));
+
+function setProfile(profile) {
+  for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
+}
+
 function setResume(name) {
   find("resume-label").textContent = name || "No PDF saved.";
   find("remove-resume").hidden = !name;
@@ -313,6 +328,27 @@ function downloadFile(data, contentType, name) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+find("export-backup").addEventListener("click", run(async () => {
+  const input = find("backup-passphrase");
+  const {file} = await request("exportBackup", {passphrase: input.value});
+  input.value = "";
+  downloadFile(file, "application/json", "job-apply-assistant.ja-backup");
+  show("Encrypted backup downloaded.");
+}));
+find("restore-backup").addEventListener("click", run(async () => {
+  const input = find("backup-passphrase");
+  const picker = find("backup-file");
+  const file = picker.files[0];
+  if (!file || file.size > maxBackupSize) throw new Error("Select a supported encrypted backup file.");
+  const result = await request("restoreBackup", {file: await file.text(), passphrase: input.value});
+  input.value = "";
+  picker.value = "";
+  setJobs(result.jobs);
+  setProfile(result.profile);
+  setResume(result.resumeName);
+  show(`Backup restored. ${result.added} jobs added · ${result.duplicates} existing jobs merged.`);
+}));
+
 find("activity-filter").addEventListener("change", renderActivity);
 find("export-activity").addEventListener("click", () => downloadFile(activityCsv(jobs), "text/csv;charset=utf-8", "job-apply-activity.csv"));
 find("export").addEventListener("click", () => downloadFile(
@@ -322,7 +358,7 @@ find("export").addEventListener("click", () => downloadFile(
 try {
   const {jobs: initial, profile, resumeName, sync, approvedEmployers} = await request("state");
   setJobs(initial);
-  for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
+  setProfile(profile);
   setResume(resumeName);
   setSync(sync);
   setEmployers(approvedEmployers);

@@ -52,6 +52,20 @@ The bridge works with both desktop assistants through local MCP and uses each us
 
 **Export tracker** saves job history and attempts so you can import them into a new browser profile. Keep a separate copy of your PDF and re-enter your profile after a reinstall. Local browser and bridge storage add no application-level encryption.
 
+## Test a second install with your data
+
+Keep your recurring-search extension in its existing folder and upgrade it in place. In that extension's tracker, expand **Back up or move to another install**, set a passphrase, and choose **Export encrypted backup**.
+
+Load the GitHub repository's `extension/` folder separately using **Load unpacked** in Brave. Open its tracker, select the encrypted backup under **Back up or move to another install**, enter the same passphrase, and choose **Restore backup**. The two copies have separate browser storage. The backup moves profile values, the PDF résumé, application status and attempt history. Existing destination statuses, profile answers and any saved résumé take precedence if you restore into a tracker that already has data.
+
+The backup carries no browser permissions, employer approvals, pairing credentials, or active import settings. Keep the personal edition running for your recurring search. Use the GitHub edition with the local bridge disconnected when testing existing data without pulling fresh jobs.
+
+## Consent and site access
+
+**Enable queued autofill** asks for HTTPS site access once per extension install and browser profile. If access is revoked or the extension is reinstalled, enable it again. Approval to upload a résumé and submit on behalf of the user is still managed per employer.
+
+Use **Application consent → Allow application data-processing consent** to check a plainly worded checkbox for processing your personal data or résumé for a tracked application. Leave marketing, background checks, terms, certifications, and ambiguous or bundled consent for review.
+
 ## Development
 
 Run `npm test` from the repository root. The tests cover the local MCP handoff, token checks, feed validation, deduplication, form handling, and application tracking with fixtures.

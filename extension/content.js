@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.jobApplyForms?.waitForForm) return;
+  if (globalThis.jobApplyForms?.resumeConsentSupported) return;
 
   const rules = [
     ["firstName", /^(?:legal |given )?(?:first name|given name|firstname|givenname)$/],
@@ -252,23 +252,50 @@
     });
   }
 
-  function fillStandard(profile, resume, autoSubmit) {
+  function consentLabel(field) {
+    const linked = (field.getAttribute("aria-labelledby") ?? "").split(/\s+/)
+      .filter(Boolean).map(id => document.getElementById(id)?.textContent ?? "");
+    const label = [...Array.from(field.labels ?? [], item => item.textContent), ...linked]
+      .filter(Boolean).join(" ") || field.getAttribute("aria-label") || "";
+    return normalized(label.replace(/\s+/g, " "));
+  }
+
+  function resumeConsentField(form) {
+    const processingConsent = /^i (?:consent (?:to|for)|agree to|authori[sz]e) (?:the )?(?:collection|processing|use|storage)(?: (?:and|or) (?:collection|processing|use|storage)){0,3}(?: of)? (?:my )?(?:personal (?:data|information)|resume|cv)(?: for (?:(?:this|my|the) (?:job )?application|recruitment purposes))?(?: in accordance with (?:(?:the )?(?:company s )?|our |your )privacy (?:policy|notice))?$/;
+    const fields = [...(form.elements ?? [])].filter(field =>
+      field.type === "checkbox" && !field.disabled && visible(field) && processingConsent.test(consentLabel(field)));
+    return fields.length === 1 ? fields[0] : null;
+  }
+
+  function consentFor(form, enabled) {
+    const field = enabled && resumeConsentField(form);
+    if (!field || field.checked) return false;
+    field.click();
+    return field.checked === true;
+  }
+
+  function sameOriginAction(form, button) {
+    const action = button?.getAttribute("formaction") || form.getAttribute("action");
+    return !action || new URL(action, location.href).origin === location.origin;
+  }
+
+  function fillStandard(profile, resume, autoSubmit, allowConsent = false) {
     const form = standardForm();
     if (!form) return {blocked: "No single job application form could be identified. Open the application step in Brave.", code: "standard_form_not_found"};
     const button = submitButton(form, true, true);
-    const action = button?.getAttribute("formaction") || form.getAttribute("action");
-    if (action && new URL(action, location.href).origin !== location.origin) {
+    if (!sameOriginAction(form, button)) {
       return {blocked: "The application form points to a different website.", code: "submit_origin_mismatch"};
     }
     const result = fill(profile, null, true, form);
     if (result.blocked) return result;
+    const consentChecked = consentFor(form, allowConsent);
     const uploads = formResumeFields(form);
 
     if (autoSubmit) {
-      const issue = button ? submissionIssue(profile, button, true, true)
+      const issue = button ? submissionIssue(profile, button, true, true, allowConsent)
         : stopped("submit_control_not_unique", "No single application Submit button was found. Review this step in Brave.");
-      if (issue) return {...result, submissionIssue: issue};
-      return {...result, ...attachResume(uploads, resume)};
+      if (issue) return {...result, consentChecked, submissionIssue: issue};
+      return {...result, consentChecked, ...attachResume(uploads, resume)};
     }
     const attachment = resume ? attachResume(uploads.length === 1 ? uploads : [], resume) : {attached: false};
     const required = inputs(form).filter(field => ["checkbox", "radio"].includes(field.type) && !field.checked &&
@@ -276,21 +303,34 @@
     const review = new Set(result.review);
     if (uploads.some(file => !file.files?.length)) review.add("Upload résumé");
     for (const field of required) review.add(labels(field)[0] || "Required selection");
-    return {...result, ...attachment, review: [...review].slice(0, 8)};
+    return {...result, consentChecked, ...attachment, review: [...review].slice(0, 8)};
+  }
+
+  function fillKnown(profile, resume, isApplicationPath, allowConsent) {
+    const result = fill(profile, resume, isApplicationPath);
+    if (result.blocked || !allowConsent) return result;
+    const form = standardForm();
+    if (!form || !sameOriginAction(form, submitButton(form, true, true))) return result;
+    return {...result, consentChecked: consentFor(form, true)};
   }
 
   function sendEvent(type, token, data = {}) {
     chrome.runtime.sendMessage({type, token, ...data}).catch(() => {});
   }
 
-  function submitKeka(profile, expectedRequisition, token) {
+  function submitKeka(profile, expectedRequisition, token, allowConsent = false) {
     const actual = location.pathname.match(/^\/careers\/applyjob\/(\d+)\/?$/i)?.[1];
     if (actual !== expectedRequisition || !actual) return stopped("requisition_mismatch", "Open the exact authorized Keka application.");
     const main = document.querySelector("main") ?? document.body;
     if (verificationRequired(main)) return stopped("verification_required", "The form contains a verification step.");
+    const candidate = submitButton(main, false, allowConsent);
+    if (!candidate) return stopped("submit_control_not_unique", "The page has no single verified Submit button.");
+    if (!sameOriginAction(candidate.form, candidate)) return stopped("submit_origin_mismatch", "The submit button points to a different website.");
+    const consentChecked = consentFor(candidate.form, allowConsent);
     const button = submitButton(main);
-    if (!button) return stopped("submit_control_not_unique", "The page has no single verified Submit button.");
-    return submissionIssue(profile, button) ?? clickSubmit(button, token);
+    const outcome = button ? submissionIssue(profile, button, false, false, allowConsent) ?? clickSubmit(button, token)
+      : stopped("submit_control_not_unique", "The page has no single verified Submit button.");
+    return {...outcome, consentChecked};
   }
 
   function verificationRequired(root) {
@@ -310,17 +350,18 @@
     return candidates.length === 1 ? candidates[0] : null;
   }
 
-  function submissionIssue(profile, button, standard = false, beforeAttachment = false) {
+  function submissionIssue(profile, button, standard = false, beforeAttachment = false, allowConsent = false) {
     const form = button.form;
     if (standard && verificationRequired(document)) return stopped("verification_required", "The page contains a verification step.");
     const uploads = standard ? formResumeFields(form) : [];
     if (standard && uploads.length !== 1) return stopped("other_document_required", "A single résumé field could not be verified.");
     const visibleFormFields = [...form.elements].filter(field => !field.disabled && (visible(field) || uploads.includes(field)));
     const identity = new Set();
+    const consent = allowConsent && resumeConsentField(form);
     let attached = false;
 
     for (const field of visibleFormFields) {
-      if (["submit", "button", "reset", "fieldset", "output"].includes(field.type)) continue;
+      if (["submit", "button", "reset", "fieldset", "output"].includes(field.type) || (field === consent && field.checked)) continue;
       const names = labels(field);
       if (names.some(label => /consent|terms|privacy|declaration|signature|certif|acknowledg|agreement|authorization/.test(label)) ||
           ["checkbox", "radio", "password"].includes(field.type) || field.autocomplete === "one-time-code") {
@@ -341,9 +382,9 @@
       if (String(field.value).trim() !== dataFor(field, key, profile)) return stopped("profile_value_mismatch", "A field differs from the approved profile.", names.slice(0, 1));
       if (["firstName", "lastName", "fullName", "email", "phone"].includes(key)) identity.add(key);
     }
-    const policyText = normalized(form.innerText.replace(/\s+/g, " "));
-    const action = button.getAttribute("formaction") || form.getAttribute("action");
-    if (action && new URL(action, location.href).origin !== location.origin) {
+    let policyText = normalized(form.innerText.replace(/\s+/g, " "));
+    if (consent?.checked) policyText = policyText.replace(consentLabel(consent), "");
+    if (!sameOriginAction(form, button)) {
       return stopped("submit_origin_mismatch", "The submit button points to a different website.");
     }
     if (standard && (button.getAttribute("formtarget") || form.getAttribute("target") || "_self").toLowerCase() !== "_self") {
@@ -364,11 +405,11 @@
     return null;
   }
 
-  function submitStandard(profile, token) {
+  function submitStandard(profile, token, allowConsent = false) {
     const form = standardForm();
     const button = form && submitButton(form, true);
     if (!button) return stopped("submit_control_not_unique", "No single application Submit button was found.");
-    return submissionIssue(profile, button, true) ?? clickSubmit(button, token);
+    return submissionIssue(profile, button, true, false, allowConsent) ?? clickSubmit(button, token);
   }
 
   function clickSubmit(button, token) {
@@ -455,5 +496,5 @@
     check();
   }
 
-  globalThis.jobApplyForms = {fill, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard};
+  globalThis.jobApplyForms = {fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, resumeConsentSupported: true};
 })();
