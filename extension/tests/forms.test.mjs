@@ -131,6 +131,9 @@ test("an unfamiliar form with a hidden upload and split phone fills without a si
   assert.equal(withApproval.consentChecked, true);
   assert.equal(phone.value, "typed");
   assert.equal(file.files[0].name, "Fixture.pdf");
+  assert.equal(fillStandard(profile, {name: "Fixture.pdf", data: "JVBERi0="}, false, true).reused, true);
+  assert.equal(fillStandard(profile, {name: "Different.pdf", data: "JVBERi0="}, false, true).attached, false);
+  assert.equal(file.files[0].name, "Fixture.pdf");
   assert.equal(consent.checked, true);
   assert.equal(terms.checked, false);
 });

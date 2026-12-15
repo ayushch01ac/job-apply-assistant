@@ -60,23 +60,35 @@
     </section>
 
     <section class="card settings sync-card" aria-labelledby="sync-heading">
-      <h2 id="sync-heading">Connect ChatGPT or Claude</h2>
-      <p class="muted">Start the local bridge with <code>npm start</code>, pair this browser, then use the Job Apply Queue tool in your signed-in desktop assistant.</p>
-      <form id="pair-bridge">
-        <label for="pairing-token">Local pairing token</label>
-        <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
-        <button type="submit">Connect local bridge</button>
-      </form>
+      <h2 id="sync-heading">Job sources</h2>
+      <details id="scheduled-source">
+        <summary>ChatGPT scheduled search <span id="library-state" class="muted"></span></summary>
+        <form id="connect-library">
+          <label for="library-feed">Private ChatGPT Library feed link or file ID</label>
+          <input id="library-feed" autocomplete="off" required>
+          <button id="connect-library-button" type="submit">Connect scheduled feed</button>
+          <button id="disconnect-library" type="button" class="secondary" hidden>Disconnect scheduled feed</button>
+        </form>
+      </details>
+      <details>
+        <summary>ChatGPT Desktop or Claude Desktop <span id="bridge-state" class="muted"></span></summary>
+        <p class="muted">Start the local bridge with <code>npm start</code>, then use Job Apply Queue from your signed-in desktop assistant.</p>
+        <form id="pair-bridge">
+          <label for="pairing-token">Local pairing token</label>
+          <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
+          <button type="submit">Connect local bridge</button>
+        </form>
+        <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect local bridge</button>
+      </details>
       <div class="row-actions">
         <button type="button" id="sync-toggle" hidden>Pause imports</button>
         <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>
-        <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect</button>
         <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
       </div>
       <p id="sync-status" class="muted" role="status"></p>
       <p id="employer-count" class="muted"></p>
       <button id="revoke-employers" type="button" class="secondary" hidden>Clear employer approvals</button>
-      <p id="queued-autofill-description" class="muted">Fill saved answers on matching jobs from the recurring queue after one browser permission. Résumé upload and submission require separate approval.</p>
+      <p id="queued-autofill-description" class="muted">Fill saved answers on matching jobs from the queue after one browser permission.</p>
       <button id="queued-autofill" type="button" class="secondary" aria-describedby="queued-autofill-description" aria-pressed="false">Enable queued autofill</button>
     </section>
 
@@ -84,6 +96,8 @@
       <h2 id="privacy-heading">Application consent</h2>
       <p id="consent-description" class="muted">Allow the extension to check a clear consent box for processing your résumé or personal data for a queued application. Other agreements need review.</p>
       <button id="resume-consent" type="button" class="secondary" aria-describedby="consent-description" aria-pressed="false">Allow application data-processing consent</button>
+      <p id="auto-attach-description" class="muted">Attach your saved PDF on supported queued applications. Some employer sites upload files as soon as they are attached. Final submission uses separate employer approval.</p>
+      <button id="auto-attach" type="button" class="secondary" aria-describedby="auto-attach-description" aria-pressed="false">Enable automatic résumé attachment</button>
     </section>
 
     <details class="card settings sync-card">

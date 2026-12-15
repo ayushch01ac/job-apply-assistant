@@ -73,15 +73,25 @@ test("a queued role becomes applied only after matching evidence from the correc
   };
   const remoteJob = {company: "Scheduled example", title: "Java Engineer", requisition: "410", url: "https://test.keka.com/careers/applyjob/410"};
   let feedJobs = [remoteJob];
+  let libraryJobs = [];
+  let bridgeOffline = false;
+  const libraryId = "libfile_" + "b".repeat(32);
   const token = "a".repeat(64);
-  globalThis.fetch = async (url, options) => ({
-    ok: true,
-    async text() {
-      assert.equal(url, "http://127.0.0.1:43117/v1/shortlist");
+  globalThis.fetch = async (url, options) => {
+    const local = url === "http://127.0.0.1:43117/v1/shortlist";
+    if (local) {
       assert.equal(options.headers.Authorization, "Bearer " + token);
-      return JSON.stringify({format: "job-apply-assistant/v1", batches: [{publishedAt: new Date().toISOString(), jobs: feedJobs}]});
+      if (bridgeOffline) throw new Error("Bridge unavailable");
+    } else {
+      assert.equal(url, `https://chatgpt.com/api/library/files/${libraryId}/download`);
+      assert.equal(options.credentials, "include");
     }
-  });
+    return {ok: true, async text() {
+      return JSON.stringify({format: "job-apply-assistant/v1",
+        batches: [{publishedAt: new Date().toISOString(), jobs: local ? feedJobs : libraryJobs}]});
+    }};
+  };
+  await chrome.storage.local.set({sync: {enabled: false, libraryFeedId: "", queuedAutofill: false, autoAttachResume: false}});
   await import("../worker.mjs");
   const ui = {url: "chrome-extension://fixture/dashboard.html"};
   const send = (input, sender = ui) => new Promise((resolve, reject) =>
@@ -109,7 +119,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   await send({type: "confirmed", token: watch.token}, sender);
   assert.equal(await status(), "Applied");
 
-  await assert.rejects(send({type: "setSync", enabled: true}), /Connect the local bridge/);
+  await assert.rejects(send({type: "setSync", enabled: true}), /Connect a scheduled feed or the local bridge/);
   const paired = await send({type: "pairBridge", token});
   assert.equal(paired.sync.paired, true);
   assert.doesNotMatch(JSON.stringify(paired), new RegExp(token));
@@ -229,13 +239,13 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(standardFills.length, 1);
 
   assert.equal((await send({type: "disconnectBridge"})).sync.paired, false);
-  await assert.rejects(send({type: "syncFeed"}), /Connect the local bridge/);
+  await assert.rejects(send({type: "syncFeed"}), /Enable imports/);
 
   const passphrase = "a fixture passphrase";
   await send({type: "saveProfile", profile: {firstName: "Backup Example"}});
   const {file} = await send({type: "exportBackup", passphrase});
   assert.doesNotMatch(file, /Backup Example|Resume.pdf|R99999/);
-  await chrome.storage.local.set({jobs: [], profile: {}, approvedEmployers: [], sync: {enabled: false}});
+  await chrome.storage.local.set({jobs: [], profile: {}, approvedEmployers: [], sync: {enabled: false, libraryFeedId: "", queuedAutofill: false, autoAttachResume: false}});
   await chrome.storage.local.remove("resume");
   const restored = await send({type: "restoreBackup", file, passphrase});
   assert.equal(restored.profile.firstName, "Backup Example");
@@ -243,5 +253,32 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(restored.jobs.find(job => job.requisition === "R99999").status, "Applied");
   assert.equal(restored.sync.enabled, false);
   assert.equal(restored.approvedEmployers.length, 0);
+
+  const scheduled = {...unfamiliar, requisition: "recurring", url: "https://first.example.net/jobs/recurring"};
+  const desktop = {...another, requisition: "desktop", url: "https://second.example.org/jobs/desktop"};
+  libraryJobs = [scheduled];
+  feedJobs = [scheduled, desktop];
+  await send({type: "connectLibrary", id: libraryId});
+  await send({type: "pairBridge", token});
+  await send({type: "setQueuedAutofill", enabled: true});
+  await send({type: "setAutoAttachResume", enabled: true});
+  assert.deepEqual(await send({type: "syncFeed"}), {added: 2, opened: 2});
+  const scheduledTab = [...tabs.values()].find(tab => tab.url === scheduled.url);
+  onUpdated(scheduledTab.id, {status: "complete"}, scheduledTab);
+  const afterAttach = await get(scheduled.requisition);
+  assert.equal(standardFills.at(-1)[0], scheduled.url);
+  assert.equal(standardFills.at(-1)[2].name, "Resume.pdf");
+  assert.equal(standardFills.at(-1)[4], false);
+  assert.equal(standardSubmits.length, 1);
+  assert.equal(afterAttach.status, "Needs review");
+  assert.ok(afterAttach.runs[0].events.some(event => event.code === "resume_attached"));
+
+  bridgeOffline = true;
+  libraryJobs = [{...scheduled, requisition: "cloud-only", url: scheduled.url + "/other"}];
+  const fallback = await send({type: "syncFeed"});
+  assert.equal(fallback.added, 1);
+  assert.match(fallback.sourceError, /local bridge/);
+  assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
+  assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, false);
 
 });

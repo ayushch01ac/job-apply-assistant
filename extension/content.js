@@ -1,5 +1,5 @@
 (() => {
-  if (globalThis.jobApplyForms?.resumeConsentSupported) return;
+  if (globalThis.jobApplyForms?.automaticResumeSupported) return;
 
   const rules = [
     ["firstName", /^(?:legal |given )?(?:first name|given name|firstname|givenname)$/],
@@ -26,6 +26,7 @@
   let watching = "";
   let automaticClick = false;
   let automaticToken = "";
+  const attachedFiles = new WeakMap();
 
   function normalized(value) {
     return (value ?? "").split(/\s*\r?\n\s*/)[0].toLowerCase()
@@ -139,7 +140,13 @@
   function attachResume(resumeFields, resume) {
     if (!resumeFields.length) return {attached: false, resumeIssue: "resume_field_not_found"};
     const blank = resumeFields.find(input => !input.files.length);
-    if (!blank) return {attached: false, resumeIssue: "resume_already_selected"};
+    if (!blank) {
+      const matches = resumeFields.some(input => {
+        const attachment = attachedFiles.get(input);
+        return attachment && attachment.file === input.files[0] && attachment.name === resume.name && attachment.data === resume.data;
+      });
+      return matches ? {attached: true, reused: true} : {attached: false, resumeIssue: "resume_already_selected"};
+    }
     if (blank.accept && !blank.accept.split(",").some(type =>
       [".pdf", "application/pdf", "application/*", "*/*"].includes(type.trim().toLowerCase()))) {
       return {attached: false, resumeIssue: "resume_pdf_not_accepted"};
@@ -149,7 +156,10 @@
     transfer.items.add(new File([bytes], resume.name, {type: "application/pdf"}));
     blank.files = transfer.files;
     emit(blank);
-    return blank.files.length ? {attached: true} : {attached: false, resumeIssue: "resume_rejected"};
+    const selected = blank.files[0];
+    if (!selected || selected.name !== resume.name || selected.size !== bytes.length) return {attached: false, resumeIssue: "resume_rejected"};
+    attachedFiles.set(blank, {file: selected, name: resume.name, data: resume.data});
+    return {attached: true};
   }
 
   function resumeInput(field) {
@@ -496,5 +506,5 @@
     check();
   }
 
-  globalThis.jobApplyForms = {fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, resumeConsentSupported: true};
+  globalThis.jobApplyForms = {fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, automaticResumeSupported: true};
 })();

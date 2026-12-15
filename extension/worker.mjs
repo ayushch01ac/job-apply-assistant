@@ -1,6 +1,7 @@
 import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
-import {downloadFeed, feedAlarm, feedOrigin} from "./feed.mjs";
+import {downloadFeed, downloadLibraryFeed, feedAlarm, feedOrigin, libraryFeedId, libraryOrigin} from "./feed.mjs";
+import {buildDefaults} from "./build-defaults.mjs";
 import {queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
@@ -18,7 +19,8 @@ const maxWait = 2 * 60_000;
 const reviewable = job => job && ["Queued", "Needs review"].includes(job.status);
 
 async function preferences() {
-  return (await chrome.storage.local.get("sync")).sync ?? {enabled: false};
+  const {sync} = await chrome.storage.local.get("sync");
+  return {enabled: Boolean(buildDefaults.sync.libraryFeedId), ...buildDefaults.sync, ...sync};
 }
 
 async function savePreferences(next) {
@@ -26,7 +28,9 @@ async function savePreferences(next) {
 }
 
 async function scheduleSync() {
-  if ((await preferences()).enabled && !(await chrome.alarms.get(feedAlarm))) {
+  if (!(await preferences()).enabled) {
+    await chrome.alarms.clear(feedAlarm);
+  } else if (!(await chrome.alarms.get(feedAlarm))) {
     await chrome.alarms.create(feedAlarm, {periodInMinutes: 3});
   }
 }
@@ -36,11 +40,19 @@ async function pairingToken() {
 }
 
 async function syncFeed() {
-  if (!(await preferences()).enabled) throw new Error("Connect the local bridge in the tracker first.");
+  const settings = await preferences();
+  if (!settings.enabled) throw new Error("Enable imports in the tracker first.");
   try {
     const token = await pairingToken();
-    if (!token) throw new Error("Pair the extension with your local bridge first.");
-    const incoming = await downloadFeed(token);
+    const sources = [];
+    if (settings.libraryFeedId) sources.push(readScheduledFeed(settings.libraryFeedId));
+    if (token) sources.push(downloadFeed(token));
+    if (!sources.length) throw new Error("Connect a scheduled feed or the local bridge first.");
+    const results = await Promise.allSettled(sources);
+    const available = results.filter(result => result.status === "fulfilled");
+    const sourceError = results.filter(result => result.status === "rejected").map(result => result.reason.message).join(" ");
+    if (!available.length) throw new Error(sourceError);
+    const incoming = available.flatMap(result => result.value);
     const {jobs} = await getState();
     const batch = mergeJobs(jobs, incoming.map(job => ({...job, scheduled: true})));
     if (JSON.stringify(batch.jobs) !== JSON.stringify(jobs)) {
@@ -65,12 +77,19 @@ async function syncFeed() {
         await autoRunOnTab(tab.id, tab, await contextFor(tab.id));
       }
     }
-    await savePreferences({lastSync: new Date().toISOString(), error: "", added: batch.added, opened});
-    return {added: batch.added, opened};
+    await savePreferences({lastSync: new Date().toISOString(), error: sourceError, added: batch.added, opened});
+    return {added: batch.added, opened, ...(sourceError ? {sourceError} : {})};
   } catch (error) {
     await savePreferences({error: error.message});
     throw error;
   }
+}
+
+async function readScheduledFeed(id) {
+  if (!await chrome.permissions.contains({origins: [libraryOrigin]})) {
+    throw new Error("Allow Brave to read your private scheduled feed in the tracker.");
+  }
+  return downloadLibraryFeed(id);
 }
 
 async function editJob(id, transform) {
@@ -208,7 +227,7 @@ async function autofillOpenJobs() {
     if (context?.submitRequested || (context && context.jobId !== job.id)) continue;
     seen.add(job.id);
     const result = await fillTab(tab.id, {fill: true, queuedUrl: pageUrl(url)});
-    if (!result.blocked && result.filled > 0) prepared++;
+    if (!result.blocked && (result.filled > 0 || (result.attached && !result.reused))) prepared++;
   }
   return prepared;
 }
@@ -242,12 +261,16 @@ async function autoRunOnTab(tabId, tab, context) {
 
 async function getState() {
   const state = await chrome.storage.local.get(["jobs", "profile", "resume"]);
-  return {...state, jobs: state.jobs ?? [], profile: {...defaultProfile, ...state.profile}};
+  return {...state, jobs: state.jobs ?? [], profile: {...defaultProfile, ...buildDefaults.profile, ...state.profile}};
 }
 
 async function publicState() {
   const {jobs, profile, resume} = await getState();
-  return {jobs, profile, resumeName: resume?.name ?? "", sync: {...await preferences(), paired: Boolean(await pairingToken())}, approvedEmployers: (await approvedEmployers()).map(({company, origin}) => ({company, origin}))};
+  const settings = await preferences();
+  const libraryAccess = Boolean(settings.libraryFeedId) && await chrome.permissions.contains({origins: [libraryOrigin]});
+  const autofillAccess = await chrome.permissions.contains({origins: [queuedAutofillOrigin]});
+  return {jobs, profile, resumeName: resume?.name ?? "", sync: {...settings, paired: Boolean(await pairingToken()), libraryAccess, autofillAccess},
+    approvedEmployers: (await approvedEmployers()).map(({company, origin}) => ({company, origin}))};
 }
 
 async function saveResume(resume) {
@@ -322,16 +345,27 @@ async function changeState(message) {
     }
     case "disconnectBridge":
       await chrome.storage.local.remove("pairingToken");
-      await savePreferences({enabled: false, error: "", lastSync: null});
-      await chrome.alarms.clear(feedAlarm);
+      if (!(await preferences()).libraryFeedId) await savePreferences({enabled: false, error: "", lastSync: null});
+      await scheduleSync();
+      return publicState();
+    case "connectLibrary": {
+      const id = libraryFeedId(message.id);
+      if (!id) throw new Error("Enter the ChatGPT Library link or file ID for your scheduled JSON feed.");
+      await readScheduledFeed(id);
+      await savePreferences({libraryFeedId: id, enabled: true, error: ""});
+      await scheduleSync();
+      return publicState();
+    }
+    case "disconnectLibrary":
+      await savePreferences({libraryFeedId: "", ...(await pairingToken() ? {} : {enabled: false, error: "", lastSync: null})});
+      await scheduleSync();
       return publicState();
     case "setSync": {
-      if (message.enabled && (!await pairingToken() || !await chrome.permissions.contains({origins: [feedOrigin]}))) {
-        throw new Error("Connect the local bridge first.");
+      if (message.enabled && !(await preferences()).libraryFeedId && !await pairingToken()) {
+        throw new Error("Connect a scheduled feed or the local bridge first.");
       }
       await savePreferences({enabled: message.enabled === true, error: ""});
-      if (message.enabled) await scheduleSync();
-      else await chrome.alarms.clear(feedAlarm);
+      await scheduleSync();
       return publicState();
     }
     case "syncFeed":
@@ -342,6 +376,11 @@ async function changeState(message) {
     case "setResumeConsent":
       await savePreferences({resumeConsent: message.enabled === true});
       return publicState();
+    case "setAutoAttachResume": {
+      await savePreferences({autoAttachResume: message.enabled === true});
+      const prepared = message.enabled ? await autofillOpenJobs() : 0;
+      return {...await publicState(), prepared};
+    }
     case "setQueuedAutofill": {
       if (message.enabled && !await chrome.permissions.contains({origins: [queuedAutofillOrigin]})) {
         throw new Error("Allow HTTPS site access in Brave to enable queued autofill.");
@@ -420,11 +459,15 @@ async function fillTab(tabId, options) {
   const knownPlatform = portal(tab.url);
   const {profile, resume, jobs} = await getState();
   const existing = await contextFor(tabId);
-  const standard = !knownPlatform || Boolean(options.queuedUrl) || (options.submit && knownPlatform !== "Keka");
-  const platform = standard ? standardPlatform : knownPlatform;
   const requisition = portalJobId(tab.url);
   if (!url) throw new Error("Open an employer application form.");
   const job = tabJob(jobs, existing, url);
+  const settings = await preferences();
+  const trustedApplication = reviewable(job) && exactPage(job, url);
+  const autoAttach = Boolean(options.fill && !options.attach && resume && settings.autoAttachResume && trustedApplication);
+  const attachRequested = options.attach || autoAttach;
+  const standard = !knownPlatform || Boolean(options.queuedUrl) || autoAttach || (options.submit && knownPlatform !== "Keka");
+  const platform = standard ? standardPlatform : knownPlatform;
   if (options.queuedUrl && (options.queuedUrl !== pageUrl(url) || !reviewable(job) || !await canAutofill(job, url))) {
     const detail = "The tab moved away from the queued application or autofill access changed.";
     if (options.runId && job) await pauseRun(job.id, options.runId, "form", "queued_form_unavailable", detail);
@@ -456,13 +499,13 @@ async function fillTab(tabId, options) {
     return stop("authorization", "exact_requisition_not_approved", "Approve the exact role from its queued application tab.");
   }
 
-  const allowConsent = reviewable(job) && exactPage(job, url) && (await preferences()).resumeConsent === true;
+  const allowConsent = trustedApplication && settings.resumeConsent === true;
   let result;
   try {
     await update("form", "Running", "reading_form", "Reading the employer’s application form.");
     const target = {tabId};
     await chrome.scripting.executeScript({target, files: ["content.js"]});
-    const resumeToAttach = options.attach ? resume : null;
+    const resumeToAttach = attachRequested ? resume : null;
     const [run] = standard ? await chrome.scripting.executeScript({
       target,
       func: async (expectedUrl, profile, pdf, fillRequested, autoSubmit, allowConsent) => {
@@ -495,7 +538,10 @@ async function fillTab(tabId, options) {
     await update("autofill", "Running", "answers_filled", `Filled ${result.filled} saved fields.`, result.review);
   }
   if (result.consentChecked) await update("validation", "Running", "resume_processing_consented", "Checked the approved application data-processing consent.");
-  if (options.attach && result.attached) await update("resume", "Running", "resume_attached", "The form accepted the selected PDF.");
+  if (attachRequested && result.attached) {
+    await update("resume", "Running", result.reused ? "resume_ready" : "resume_attached",
+      result.reused ? "The saved PDF is already attached." : "The form accepted the saved PDF.");
+  }
 
   if (!reviewable(job) || !(standard ? exactPage(job, url) : compatibleJob(job, url)) ||
       !["Keka", "Workday", "Greenhouse", "Lever", standardPlatform].includes(platform)
@@ -523,7 +569,7 @@ async function fillTab(tabId, options) {
     return {...result, watching: true, reason: detail};
   }
 
-  if (options.attach && !result.attached) {
+  if (attachRequested && !result.attached) {
     const code = result.resumeIssue ?? "resume_rejected";
     const reason = resumeReasons[code] ?? resumeReasons.resume_rejected;
     await pauseRun(job.id, runId, "resume", code, reason);
@@ -725,7 +771,12 @@ if (chrome.alarms) {
   });
   chrome.runtime.onInstalled.addListener(() => {
     serial(async () => {
+      if (buildDefaults.sync.libraryFeedId) {
+        const {profile} = await getState();
+        await chrome.storage.local.set({profile, sync: await preferences()});
+      }
       await scheduleReview();
+      await chrome.alarms.clear("scheduled-shortlist");
       await scheduleSync();
     }).catch(() => {});
   });

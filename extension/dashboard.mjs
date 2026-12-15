@@ -1,7 +1,7 @@
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {queuedAutofillOrigin, statuses} from "./model.mjs";
-import {feedOrigin} from "./feed.mjs";
+import {feedOrigin, libraryOrigin} from "./feed.mjs";
 import {activityCsv, applicationActivity, lastEvent, methodOf, stages} from "./runs.mjs";
 
 const find = id => document.getElementById(id);
@@ -15,8 +15,11 @@ let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
 let queuedAutofill = false;
+let autofillAccess = false;
 let resumeConsent = false;
+let autoAttachResume = false;
 let bridgePaired = false;
+let libraryAccess = false;
 
 function show(message, error = false) {
   const output = find("message");
@@ -180,20 +183,31 @@ function setJobs(value) {
 function setSync(sync = {}) {
   syncEnabled = sync.enabled;
   bridgePaired = sync.paired ?? bridgePaired;
+  libraryAccess = sync.libraryAccess ?? libraryAccess;
+  autofillAccess = sync.autofillAccess ?? autofillAccess;
+  const hasLibrary = Boolean(sync.libraryFeedId);
   find("pair-bridge").hidden = bridgePaired;
-  find("sync-toggle").hidden = !bridgePaired;
+  find("bridge-state").textContent = bridgePaired ? "· Connected" : "";
+  find("library-state").textContent = hasLibrary ? (libraryAccess ? "· Connected" : "· Site access needed") : "";
+  const feed = find("library-feed");
+  if (document.activeElement !== feed) feed.value = sync.libraryFeedId ?? "";
+  find("disconnect-library").hidden = !hasLibrary;
+  find("sync-toggle").hidden = !bridgePaired && !hasLibrary;
   find("disconnect-bridge").hidden = !bridgePaired;
   find("sync-toggle").textContent = syncEnabled ? "Pause imports" : "Enable imports";
   find("sync-now").disabled = !syncEnabled;
   const when = sync.lastSync
     ? timeLabel.format(new Date(sync.lastSync)) : "";
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
-    : bridgePaired ? "Local bridge connected." : "";
+    : bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
   find("sync-status").textContent = sync.error || summary;
   resumeConsent = sync.resumeConsent === true;
   find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
   find("resume-consent").setAttribute("aria-pressed", String(resumeConsent));
-  queuedAutofill = sync.queuedAutofill === true;
+  autoAttachResume = sync.autoAttachResume === true;
+  find("auto-attach").textContent = autoAttachResume ? "Turn off automatic résumé attachment" : "Enable automatic résumé attachment";
+  find("auto-attach").setAttribute("aria-pressed", String(autoAttachResume));
+  queuedAutofill = sync.queuedAutofill === true && autofillAccess;
   find("queued-autofill").textContent = queuedAutofill ? "Turn off queued autofill" : "Enable queued autofill";
   find("queued-autofill").setAttribute("aria-pressed", String(queuedAutofill));
 }
@@ -219,6 +233,17 @@ find("disconnect-bridge").addEventListener("click", run(async () => {
   await chrome.permissions.remove({origins: [feedOrigin]});
   show("Local bridge disconnected.");
 }));
+find("connect-library").addEventListener("submit", run(async () => {
+  if (!await chrome.permissions.request({origins: [libraryOrigin]})) return;
+  const result = await request("connectLibrary", {id: find("library-feed").value});
+  setSync(result.sync);
+  await request("syncFeed");
+}));
+find("disconnect-library").addEventListener("click", run(async () => {
+  const result = await request("disconnectLibrary");
+  setSync(result.sync);
+  show("Scheduled feed disconnected.");
+}));
 find("copy-prompt").addEventListener("click", run(async () => {
   await navigator.clipboard.writeText(`Find up to three current jobs that fit the résumé or skills summary I provide. Ask me for my role, location and level preferences if missing. Prioritize employer career pages and verify each direct HTTPS apply URL. Use only public job metadata. If the Job Apply Queue tool is available, call queue_jobs with company, title, location, requisition, and url for each verified job. Otherwise return a single JSON object with a jobs array and those five fields so I can paste it into the extension. Leave unknown requisition IDs blank. Do not send messages or submit applications.`);
   show("Job-search prompt copied.");
@@ -238,7 +263,7 @@ find("sync-toggle").addEventListener("click", async () => {
 });
 find("sync-now").addEventListener("click", run(async () => {
   const result = await request("syncFeed");
-  show(`Synced · ${result.added} added · ${result.opened} tabs opened.`);
+  show(`Synced · ${result.added} added · ${result.opened} tabs opened. ${result.sourceError ?? ""}`.trim());
 }));
 find("revoke-employers").addEventListener("click", run(async () => {
   const result = await request("revokeEmployers");
@@ -261,6 +286,11 @@ find("resume-consent").addEventListener("click", run(async () => {
   const result = await request("setResumeConsent", {enabled: !resumeConsent});
   setSync(result.sync);
   show(result.sync.resumeConsent ? "Application data-processing consent enabled." : "Application data-processing consent turned off.");
+}));
+find("auto-attach").addEventListener("click", run(async () => {
+  const result = await request("setAutoAttachResume", {enabled: !autoAttachResume});
+  setSync(result.sync);
+  show(result.sync.autoAttachResume ? "Automatic résumé attachment enabled." : "Automatic résumé attachment turned off.");
 }));
 
 function setProfile(profile) {
@@ -361,6 +391,7 @@ try {
   setProfile(profile);
   setResume(resumeName);
   setSync(sync);
+  find("scheduled-source").open = Boolean(sync.libraryFeedId);
   setEmployers(approvedEmployers);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;

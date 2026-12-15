@@ -3,21 +3,46 @@ import {webUrl} from "./model.mjs";
 export const feedOrigin = "http://127.0.0.1/*";
 export const feedUrl = "http://127.0.0.1:43117/v1/shortlist";
 export const feedAlarm = "local-shortlist";
+export const libraryOrigin = "https://chatgpt.com/*";
 const weekMs = 7 * 24 * 60 * 60 * 1000;
 
-export function feedJobs(feed, now = Date.now()) {
+export function feedJobs(feed, now = Date.now(), maxJobs = 3) {
   if (feed?.format !== "job-apply-assistant/v1" || !Array.isArray(feed.batches) || feed.batches.length > 40) {
     throw new Error("The local bridge did not return a valid shortlist.");
   }
   return feed.batches.flatMap(batch => {
     const createdAt = Date.parse(batch?.publishedAt);
     if (!Number.isFinite(createdAt) || now - createdAt > weekMs || createdAt - now > 5 * 60_000 ||
-        !Array.isArray(batch.jobs) || batch.jobs.length > 3) return [];
+        !Array.isArray(batch.jobs) || batch.jobs.length > maxJobs) return [];
     return batch.jobs.filter(job => webUrl(job?.url) && typeof job.company === "string" &&
       job.company.trim() && typeof job.title === "string" && job.title.trim()).map(job => ({
       company: job.company, title: job.title, location: job.location, requisition: job.requisition, url: job.url
     }));
   });
+}
+
+export function libraryFeedId(value) {
+  const input = typeof value === "string" ? value.trim() : "";
+  const match = input.match(/^(?:https:\/\/chatgpt\.com\/library\?file_id=)?(libfile_[a-f\d]{32})(?:&account_id=personal)?$/i);
+  return match?.[1] ?? "";
+}
+
+export async function downloadLibraryFeed(fileId, fetcher = fetch) {
+  const id = libraryFeedId(fileId);
+  if (!id) throw new Error("Enter the private ChatGPT Library feed link or file ID.");
+  const response = await fetcher(`https://chatgpt.com/api/library/files/${id}/download`, {
+    credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000)
+  });
+  if (!response.ok) throw new Error("The private search feed is unavailable. Check your ChatGPT sign-in in Brave.");
+  const body = await response.text();
+  if (body.length > 450_000) throw new Error("The private search feed is larger than expected.");
+  let payload;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    throw new Error("ChatGPT did not return the feed JSON. Check your ChatGPT sign-in in Brave.");
+  }
+  return feedJobs(payload, Date.now(), 6);
 }
 
 export async function downloadFeed(token, fetcher = fetch) {

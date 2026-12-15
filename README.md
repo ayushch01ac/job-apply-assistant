@@ -1,14 +1,20 @@
 # Job Apply Assistant
 
-Use your own signed-in ChatGPT Desktop or Claude Desktop account to find jobs and queue them for a Chromium extension. The extension uses the profile and résumé PDF you save in your browser. Employer approvals, browsing, and form submission happen on your computer.
+Use one Chromium extension and tracker for both a scheduled ChatGPT shortlist and jobs sent from ChatGPT Desktop or Claude Desktop. Jobs from both sources are deduplicated in the same queue. The extension uses the profile and résumé PDF saved in your browser.
 
 ## Quick start
 
-1. Clone this repository and open its folder in a terminal. Install Node.js 22 or later. Run `npm start` and leave that terminal running. Copy the local pairing token it prints.
-2. In Brave, open `brave://extensions`, turn on **Developer mode**, and choose **Load unpacked**. Select the cloned repository's `extension` folder. In Chrome, use `chrome://extensions`.
-3. Open **Job Apply Assistant → Open application tracker**. Under **Connect ChatGPT or Claude**, enter the pairing token, click **Connect local bridge**, and allow access to the loopback address when prompted. Save your profile and PDF résumé in the tracker.
-4. Connect one of the desktop assistants below. In chat, attach a résumé or share a skills summary you want the assistant to use for matching. The extension uses its own saved PDF when applying.
-5. Choose **Copy job-search prompt** in the tracker and paste it in the connected chat. Add your role, location, and experience preferences. Approve the **Job Apply Queue** tool call if the assistant asks. The extension checks the local queue every three minutes while the browser and bridge are running. **Sync now** imports immediately.
+1. In Brave, open `brave://extensions`, turn on **Developer mode**, and choose **Load unpacked**. Select the repository's `extension` folder. In Chrome, use `chrome://extensions`. When upgrading an existing unpacked install, copy the contents of `extension/` into its existing folder and reload it to keep the same tracker.
+2. Open **Job Apply Assistant → Open application tracker**. Save your profile and PDF résumé, then choose either or both job sources below. **Sync now** imports immediately. The extension checks enabled sources every three minutes while the browser is running.
+3. To enable background form filling, choose **Enable queued autofill** and approve site access once. Choose **Enable automatic résumé attachment** to allow your saved PDF to be attached to queued applications with a verified résumé field. Employer submission approval is separate.
+
+### Use an existing scheduled search
+
+Under **Job sources → ChatGPT scheduled search**, connect the private JSON file that your ChatGPT task already updates in Library. Use the account that owns that file in Brave and allow the extension to access ChatGPT when prompted. The file must use the `job-apply-assistant/v1` feed format, with timestamped `batches` containing `jobs`. Keep your existing ChatGPT schedule. This source can run without the local bridge.
+
+### Use the desktop assistant bridge
+
+Install Node.js 22 or later and run `npm start` from this repository. Under **Job sources → ChatGPT Desktop or Claude Desktop**, enter the local pairing token and allow loopback access. Connect an assistant below, share the résumé or skills summary you want it to use, and paste **Copy job-search prompt** from the tracker. Approve the **Job Apply Queue** tool call in the assistant if prompted. The extension reads the local queue while the bridge is running.
 
 ## Connect ChatGPT Desktop
 

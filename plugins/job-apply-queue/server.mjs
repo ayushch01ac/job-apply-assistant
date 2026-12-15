@@ -2,7 +2,7 @@ import {createInterface} from "node:readline";
 import {readFile} from "node:fs/promises";
 import {bridgeHost, bridgePort, shortlistPath, tokenPath} from "./settings.mjs";
 
-const serverInfo = {name: "job-apply-queue", version: "0.5.2"};
+const serverInfo = {name: "job-apply-queue", version: "0.6.0"};
 const supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const tool = {
   name: "queue_jobs",

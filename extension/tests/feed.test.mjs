@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {downloadFeed, feedJobs, feedUrl} from "../feed.mjs";
+import {downloadFeed, downloadLibraryFeed, feedJobs, feedUrl, libraryFeedId} from "../feed.mjs";
 import {mergeJobs} from "../model.mjs";
 
 const now = Date.parse("2026-12-15T06:00:00Z");
@@ -36,4 +36,18 @@ test("the local bridge request sends only its pairing token and rejects unexpect
   }), /invalid response/);
   await assert.rejects(downloadFeed(token, async () => ({status: 401})), /Pair again/);
   assert.throws(() => feedJobs({jobs: []}, now), /valid shortlist/);
+});
+
+test("the scheduled feed targets one ChatGPT Library file and accepts a six-job batch", async () => {
+  const id = "libfile_" + "b".repeat(32);
+  assert.equal(libraryFeedId(`https://chatgpt.com/library?file_id=${id}&account_id=personal`), id);
+  assert.equal(libraryFeedId(`https://unrelated.example/library?file_id=${id}`), "");
+  const jobs = Array.from({length: 6}, (_, index) => ({...job, requisition: String(index + 1)}));
+  const result = await downloadLibraryFeed(id, async (url, options) => {
+    assert.equal(url, `https://chatgpt.com/api/library/files/${id}/download`);
+    assert.equal(options.credentials, "include");
+    assert.equal(options.headers, undefined);
+    return {ok: true, text: async () => JSON.stringify(feed([batch(new Date().toISOString(), jobs)]))};
+  });
+  assert.deepEqual(result, jobs);
 });
