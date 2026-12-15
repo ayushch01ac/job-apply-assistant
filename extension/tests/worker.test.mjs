@@ -278,6 +278,26 @@ test("a queued role becomes applied only after matching evidence from the correc
   const fallback = await send({type: "syncFeed"});
   assert.equal(fallback.added, 1);
   assert.match(fallback.sourceError, /local bridge/);
+  await send({type: "setImportOnly", enabled: true});
+  bridgeOffline = false;
+  feedJobs = [desktop];
+  const pendingJob = {...scheduled, requisition: "new", url: scheduled.url + "/new"};
+  libraryJobs = [{...scheduled, url: "https://example.org/careers/success/123"}, pendingJob];
+  const before = createdTabs.length;
+  const partial = await send({type: "syncFeed"});
+  assert.equal(partial.added, 1);
+  assert.match(partial.skipped[0], /Scheduled · Batch 1, row 1.*application listing/);
+  assert.equal(createdTabs.length, before);
+  const queued = await get("new");
+  assert.equal(queued.status, "Queued");
+  await send({type: "openJob", jobId: queued.id});
+  await send({type: "setImportOnly", enabled: false});
+  assert.equal((await send({type: "syncFeed"})).opened, 0);
+
+  await send({type: "saveSearchPreferences", values: {role: " Backend ", includeUnlisted: false}});
+  const {searchPreferences} = await send({type: "state"});
+  assert.equal(searchPreferences.role, "Backend");
+  assert.equal(searchPreferences.includeUnlisted, false);
   assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
   assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, false);
 

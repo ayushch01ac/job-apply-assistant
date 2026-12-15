@@ -1,4 +1,4 @@
-import {webUrl} from "./model.mjs";
+import {normalizeJob, webUrl} from "./model.mjs";
 
 export const feedOrigin = "http://127.0.0.1/*";
 export const feedUrl = "http://127.0.0.1:43117/v1/shortlist";
@@ -6,18 +6,27 @@ export const feedAlarm = "local-shortlist";
 export const libraryOrigin = "https://chatgpt.com/*";
 const weekMs = 7 * 24 * 60 * 60 * 1000;
 
-export function feedJobs(feed, now = Date.now(), maxJobs = 3) {
+export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => {}) {
   if (feed?.format !== "job-apply-assistant/v1" || !Array.isArray(feed.batches) || feed.batches.length > 40) {
     throw new Error("The local bridge did not return a valid shortlist.");
   }
-  return feed.batches.flatMap(batch => {
+  return feed.batches.flatMap((batch, batchIndex) => {
     const createdAt = Date.parse(batch?.publishedAt);
     if (!Number.isFinite(createdAt) || now - createdAt > weekMs || createdAt - now > 5 * 60_000 ||
         !Array.isArray(batch.jobs) || batch.jobs.length > maxJobs) return [];
-    return batch.jobs.filter(job => webUrl(job?.url) && typeof job.company === "string" &&
-      job.company.trim() && typeof job.title === "string" && job.title.trim()).map(job => ({
-      company: job.company, title: job.title, location: job.location, requisition: job.requisition, url: job.url
-    }));
+    return batch.jobs.flatMap((raw, index) => {
+      try {
+        if (!webUrl(raw?.url)) throw new Error("Missing or invalid HTTPS application URL.");
+        const {company, title, location, requisition, url} = raw;
+        const job = {company, title, location, requisition, url};
+        if (raw.applicationMethod === "email") job.applicationMethod = "email";
+        normalizeJob(job);
+        return [job];
+      } catch (error) {
+        onInvalid(`Batch ${batchIndex + 1}, row ${index + 1}: ${error.message}`);
+        return [];
+      }
+    });
   });
 }
 
@@ -27,7 +36,7 @@ export function libraryFeedId(value) {
   return match?.[1] ?? "";
 }
 
-export async function downloadLibraryFeed(fileId, fetcher = fetch) {
+export async function downloadLibraryFeed(fileId, fetcher = fetch, onInvalid) {
   const id = libraryFeedId(fileId);
   if (!id) throw new Error("Enter the private ChatGPT Library feed link or file ID.");
   const response = await fetcher(`https://chatgpt.com/api/library/files/${id}/download`, {
@@ -42,10 +51,10 @@ export async function downloadLibraryFeed(fileId, fetcher = fetch) {
   } catch {
     throw new Error("ChatGPT did not return the feed JSON. Check your ChatGPT sign-in in Brave.");
   }
-  return feedJobs(payload, Date.now(), 6);
+  return feedJobs(payload, Date.now(), 6, onInvalid);
 }
 
-export async function downloadFeed(token, fetcher = fetch) {
+export async function downloadFeed(token, fetcher = fetch, onInvalid) {
   let response;
   try {
     response = await fetcher(feedUrl, {
@@ -65,5 +74,5 @@ export async function downloadFeed(token, fetcher = fetch) {
   } catch {
     throw new Error("The local bridge returned an invalid response.");
   }
-  return feedJobs(payload);
+  return feedJobs(payload, Date.now(), 3, onInvalid);
 }

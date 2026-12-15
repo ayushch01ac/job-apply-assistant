@@ -1,3 +1,4 @@
+import {normalizeSearchPreferences, searchPrompt} from "./search.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {queuedAutofillOrigin, statuses} from "./model.mjs";
@@ -11,6 +12,7 @@ const element = (tag, text, className) => {
   if (className) node.className = className;
   return node;
 };
+let savedSearch = normalizeSearchPreferences();
 let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
@@ -51,13 +53,14 @@ function jobRow(job) {
   const row = element("article", "", "job-row");
   const body = element("div");
   body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
+  if (job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
   if (job.appliedDate || job.evidence) {
     const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
     body.append(element("p", details.join(" · "), "evidence"));
   }
   const actions = element("div", "", "row-actions");
   if (["Queued", "Needs review"].includes(job.status) && job.url) {
-    const open = element("button", "Open", "secondary");
+    const open = element("button", job.applicationMethod === "email" ? "View invitation" : "Open", "secondary");
     open.type = "button";
     open.addEventListener("click", run(() => openJob(job)));
     actions.append(open);
@@ -182,6 +185,7 @@ function setJobs(value) {
 
 function setSync(sync = {}) {
   syncEnabled = sync.enabled;
+  find("import-only").checked = sync.importOnly === true;
   bridgePaired = sync.paired ?? bridgePaired;
   libraryAccess = sync.libraryAccess ?? libraryAccess;
   autofillAccess = sync.autofillAccess ?? autofillAccess;
@@ -200,7 +204,7 @@ function setSync(sync = {}) {
     ? timeLabel.format(new Date(sync.lastSync)) : "";
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
     : bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
-  find("sync-status").textContent = sync.error || summary;
+  find("sync-status").textContent = [summary, sync.error, ...(sync.skipped ?? [])].filter(Boolean).join(" ");
   resumeConsent = sync.resumeConsent === true;
   find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
   find("resume-consent").setAttribute("aria-pressed", String(resumeConsent));
@@ -244,8 +248,34 @@ find("disconnect-library").addEventListener("click", run(async () => {
   setSync(result.sync);
   show("Scheduled feed disconnected.");
 }));
+find("import-only").addEventListener("change", run(async () => {
+  try {
+    setSync(await request("setImportOnly", {enabled: find("import-only").checked}));
+  } catch (error) {
+    setSync((await request("state")).sync);
+    throw error;
+  }
+}));
+
+function setSearch(values) {
+  savedSearch = normalizeSearchPreferences(values);
+  const fields = find("search-preferences").elements;
+  for (const [key, value] of Object.entries(savedSearch)) {
+    if (key === "includeUnlisted") fields[key].checked = value;
+    else fields[key].value = value;
+  }
+}
+
+find("search-preferences").addEventListener("submit", run(async event => {
+  const form = event.target;
+  const values = {...Object.fromEntries(new FormData(form)), includeUnlisted: form.elements.includeUnlisted.checked};
+  await request("saveSearchPreferences", {values});
+  setSearch(values);
+  show("Preferences saved for the copied search prompt.");
+}));
+
 find("copy-prompt").addEventListener("click", run(async () => {
-  await navigator.clipboard.writeText(`Find up to three current jobs that fit the résumé or skills summary I provide. Ask me for my role, location and level preferences if missing. Prioritize employer career pages and verify each direct HTTPS apply URL. Use only public job metadata. If the Job Apply Queue tool is available, call queue_jobs with company, title, location, requisition, and url for each verified job. Otherwise return a single JSON object with a jobs array and those five fields so I can paste it into the extension. Leave unknown requisition IDs blank. Do not send messages or submit applications.`);
+  await navigator.clipboard.writeText(searchPrompt(savedSearch));
   show("Job-search prompt copied.");
 }));
 
@@ -305,7 +335,7 @@ function setResume(name) {
 async function importBatch(batch) {
   const result = await request("importJobs", {batch});
   setJobs(result.jobs);
-  show(`Added ${result.added} · ${result.duplicates} already tracked.`);
+  show([`Added ${result.added} · ${result.duplicates} already tracked.`, ...result.skipped].join(" "));
 }
 
 find("filters").addEventListener("click", event => {
@@ -386,7 +416,8 @@ find("export").addEventListener("click", () => downloadFile(
 ));
 
 try {
-  const {jobs: initial, profile, resumeName, sync, approvedEmployers} = await request("state");
+  const {jobs: initial, profile, resumeName, sync, approvedEmployers, searchPreferences} = await request("state");
+  setSearch(searchPreferences);
   setJobs(initial);
   setProfile(profile);
   setResume(resumeName);
@@ -395,6 +426,7 @@ try {
   setEmployers(approvedEmployers);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.searchPreferences) setSearch(changes.searchPreferences.newValue);
     if (changes.jobs) setJobs(changes.jobs.newValue ?? []);
     if (changes.sync) setSync(changes.sync.newValue);
     if (changes.approvedEmployers) setEmployers(changes.approvedEmployers.newValue);

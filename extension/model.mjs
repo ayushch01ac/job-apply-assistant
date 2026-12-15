@@ -120,6 +120,7 @@ export function normalizeJob(input) {
   return {
     id: /^[\da-f-]{36}$/i.test(input.id ?? "") ? input.id : crypto.randomUUID(),
     company, title, requisition, url,
+    ...(input.applicationMethod === "email" ? {applicationMethod: "email"} : {}),
     location: clean(input.location),
     aliases: Array.isArray(input.aliases) ? input.aliases.map(value => clean(value)).filter(Boolean).slice(0, 15) : [],
     status: statuses.includes(input.status) ? input.status : "Queued",
@@ -131,12 +132,19 @@ export function normalizeJob(input) {
   };
 }
 
-export function mergeJobs(existing, inputs) {
+export function mergeJobs(existing, inputs, onInvalid) {
   const jobs = [...existing];
   let added = 0;
   let duplicates = 0;
-  for (const raw of inputs) {
-    const job = normalizeJob(raw);
+  for (const [rowIndex, raw] of inputs.entries()) {
+    let job;
+    try {
+      job = normalizeJob(raw);
+    } catch (error) {
+      if (!onInvalid) throw error;
+      onInvalid(`Row ${rowIndex + 1}: ${error.message}`);
+      continue;
+    }
     const index = jobs.findIndex(saved => sameJob(saved, job));
     if (index < 0) {
       jobs.push(jobs.some(saved => saved.id === job.id) ? { ...job, id: crypto.randomUUID() } : job);
@@ -147,6 +155,7 @@ export function mergeJobs(existing, inputs) {
     jobs[index] = {
       ...saved,
       url: saved.url || job.url,
+      ...(job.applicationMethod === "email" ? {applicationMethod: "email", url: job.url || saved.url} : {}),
       requisition: saved.requisition || job.requisition,
       aliases: [...new Set([...saved.aliases, ...job.aliases])].slice(0, 15),
       runs: combineRuns(saved.runs, job.runs)
@@ -156,7 +165,7 @@ export function mergeJobs(existing, inputs) {
   return { jobs, added, duplicates };
 }
 
-export function parseBatch(raw) {
+export function parseBatch(raw, onInvalid) {
   const source = raw.trim().replace(/^```(?:tsv|text|json)?\s*\n([\s\S]*?)\n```$/i, "$1");
   if (!source) throw new Error("Paste a job batch or a tracker backup.");
   if (source.length > 4_000_000) throw new Error("This import is too large.");
@@ -169,10 +178,24 @@ export function parseBatch(raw) {
   const rows = source.split(/\r?\n/).filter(line => line.trim());
   if (rows[0].split("\t")[0].trim().toLowerCase() === "company") rows.shift();
   if (!rows.length) throw new Error("No jobs were found in the batch.");
-  return rows.map(line => {
+  return rows.flatMap((line, index) => {
     const [company, title, location, requisition, url] = line.split("\t").map(value => value.trim());
-    if (!url) throw new Error("Use five tab-separated columns: Company, Role, Location, Requisition, Apply URL.");
-    return {company, title, location, requisition, url};
+    if (!url) {
+      const reason = `Row ${index + 1}: Use five tab-separated columns: Company, Role, Location, Requisition, Apply URL.`;
+      if (!onInvalid) throw new Error(reason);
+      onInvalid(reason);
+      return [];
+    }
+    const job = {company, title, location, requisition, url};
+    if (onInvalid) {
+      try {
+        normalizeJob(job);
+      } catch (error) {
+        onInvalid(`Row ${index + 1}: ${error.message}`);
+        return [];
+      }
+    }
+    return [job];
   });
 }
 

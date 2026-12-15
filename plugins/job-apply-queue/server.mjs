@@ -14,6 +14,7 @@ const tool = {
         type: "object", required: ["company", "title", "url"], additionalProperties: false,
         properties: {
           company: {type: "string"}, title: {type: "string"}, location: {type: "string"},
+          applicationMethod: {type: "string", enum: ["email"], description: "For an explicit public invitation to apply by email, provide its HTTPS source in url."},
           requisition: {type: "string"}, url: {type: "string", description: "Verified direct HTTPS application URL"}
         }
       }}

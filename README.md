@@ -8,6 +8,10 @@ Use one Chromium extension and tracker for both a scheduled ChatGPT shortlist an
 2. Open **Job Apply Assistant → Open application tracker**. Save your profile and PDF résumé, then choose either or both job sources below. **Sync now** imports immediately. The extension checks enabled sources every three minutes while the browser is running.
 3. To enable background form filling, choose **Enable queued autofill** and approve site access once. Choose **Enable automatic résumé attachment** to allow your saved PDF to be attached to queued applications with a verified résumé field. Employer submission approval is separate.
 
+Under **Job sources**, enable **Import only** to collect jobs without opening tabs. Use **Open next application** when ready. Turning import-only off resumes automatic opening for queued jobs you have not already opened. Existing installs keep their previous opening behavior until you enable this option.
+
+Save your role, experience, locations and compensation under **Job-search preferences** to reuse them with **Copy job-search prompt**. These settings live in the browser. A scheduled ChatGPT task has its own saved instructions. The copied prompt searches for up to twelve verified openings, delivering desktop results in batches of three. Each scheduled feed batch accepts up to six jobs. Both paths can deliver multiple batches. Verified posts inviting applications by email appear as **Apply by email** in the tracker. Choose **View invitation** for the published recipient and instructions. Sync reports identify invalid listings while importing the valid ones.
+
 ### Use an existing scheduled search
 
 Under **Job sources → ChatGPT scheduled search**, connect the private JSON file that your ChatGPT task already updates in Library. Use the account that owns that file in Brave and allow the extension to access ChatGPT when prompted. The file must use the `job-apply-assistant/v1` feed format, with timestamped `batches` containing `jobs`. Keep your existing ChatGPT schedule. This source can run without the local bridge.

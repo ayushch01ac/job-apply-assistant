@@ -64,3 +64,17 @@ test("application dates use the candidate's local time zone", () => {
   assert.equal(todayLocal(instant, "Asia/Kolkata"), "2026-12-15");
   assert.equal(todayLocal(instant, "America/New_York"), "2026-12-14");
 });
+
+test("partial imports keep valid rows and report the original row number", () => {
+  const skipped = [];
+  const report = message => skipped.push(message);
+  const result = mergeJobs([], [null, original, {...original, url: "bad"}], report);
+  assert.equal(result.added, 1);
+  assert.match(skipped[0], /Row 1/);
+  assert.match(skipped[1], /Row 3/);
+  skipped.length = 0;
+  const rows = parseBatch("missing columns\nA\tEngineer\tIndia\t1\thttps://example.org/jobs/1\nB\tEngineer\tIndia\t2\tbad", report);
+  assert.equal(mergeJobs([], rows, report).added, 1);
+  assert.match(skipped[0], /Row 1/);
+  assert.match(skipped[1], /Row 3/);
+});

@@ -80,6 +80,20 @@
         </form>
         <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect local bridge</button>
       </details>
+      <label><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
+      <details>
+        <summary>Job-search preferences</summary>
+        <form id="search-preferences">
+          <div class="form-grid">
+            <label>Role and skills<input name="role" maxlength="200"></label>
+            <label>Experience range<input name="experience" maxlength="200"></label>
+            <label>Preferred locations<input name="locations" maxlength="200"></label>
+            <label>Compensation target<input name="compensation" maxlength="200"></label>
+          </div>
+          <label><input type="checkbox" name="includeUnlisted" checked> Include jobs with undisclosed pay</label>
+          <button type="submit">Save search preferences</button>
+        </form>
+      </details>
       <div class="row-actions">
         <button type="button" id="sync-toggle" hidden>Pause imports</button>
         <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>

@@ -51,3 +51,12 @@ test("the scheduled feed targets one ChatGPT Library file and accepts a six-job 
   });
   assert.deepEqual(result, jobs);
 });
+
+test("email invitations retain their source and manual route across feed imports", () => {
+  const email = {...job, applicationMethod: "email", url: "https://example.org/hiring/101"};
+  const [incoming] = feedJobs(feed([batch(new Date(now).toISOString(), [email])]), now);
+  const {jobs} = mergeJobs(mergeJobs([], [job]).jobs, [incoming]);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].applicationMethod, "email");
+  assert.equal(jobs[0].url, email.url);
+});
