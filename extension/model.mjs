@@ -129,7 +129,7 @@ export function normalizeJob(input) {
   return {
     id: /^[\da-f-]{36}$/i.test(input.id ?? "") ? input.id : crypto.randomUUID(),
     company, title, requisition, url,
-    ...(input.applicationMethod === "email" ? {applicationMethod: "email"} : {}),
+    ...(["email", "manual"].includes(input.applicationMethod) ? {applicationMethod: input.applicationMethod} : {}),
     location: clean(input.location),
     aliases: Array.isArray(input.aliases) ? input.aliases.map(value => clean(value)).filter(Boolean).slice(0, 15) : [],
     status: statuses.includes(input.status) ? input.status : "Queued",
@@ -164,7 +164,7 @@ export function mergeJobs(existing, inputs, onInvalid) {
     jobs[index] = {
       ...saved,
       url: saved.url || job.url,
-      ...(job.applicationMethod === "email" ? {applicationMethod: "email", url: job.url || saved.url} : {}),
+      ...(["email", "manual"].includes(job.applicationMethod) ? {applicationMethod: job.applicationMethod, url: job.url || saved.url} : {}),
       requisition: saved.requisition || job.requisition,
       aliases: [...new Set([...saved.aliases, ...job.aliases])].slice(0, 15),
       runs: combineRuns(saved.runs, job.runs)

@@ -23,6 +23,8 @@ Find jobs from your résumé, keep the original listings in one queue, and track
 - **Assistant imports** check enabled sources about every three minutes while the browser is running. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
 - **Pause searches and imports** in the popup or tracker stops local discovery and feed imports. **Resume searches and imports** uses the saved settings. To pause a scheduled task running in your assistant account, use that assistant’s task controls.
 
+Assistant searches include LinkedIn Jobs, Naukri, Workday and other job boards. A verified opening with a sign-in step can be queued with `"applicationMethod":"manual"`. Choose **Apply manually**, then change its status to **Applied** after submitting. To update an existing provider-hosted search, copy the revised prompt under **Job sources → Manage connections** into the assistant that owns the schedule.
+
 ## Reopen a closed tab
 
 Click **Visit listing** beside the job or in its expanded **Application activity** entry. It opens the saved URL in a new tab. If the job has left **Queue**, look under **Needs review** or **All**. For an older entry containing only a requisition ID, choose **Add missing listing link** and save the employer’s HTTPS URL once.

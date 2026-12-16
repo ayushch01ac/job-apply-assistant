@@ -65,7 +65,7 @@ async function syncFeed() {
       await chrome.storage.local.set({jobs: batch.jobs});
     }
     let opened = 0;
-    const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => job.applicationMethod !== "email" && job.scheduled && !job.launched && job.status === "Queued").slice(0, 3);
+    const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => !job.applicationMethod && job.scheduled && !job.launched && job.status === "Queued").slice(0, 3);
     const batchId = crypto.randomUUID();
     for (const job of toOpen) {
       const runId = await startRun(job.id, "Scheduled", "open", "tab_opening", "Opening a match from the local queue.", {launched: true, status: "Needs review"}, batchId);
@@ -167,7 +167,7 @@ function exactPage(job, url) {
 }
 
 function submitDestination(job, url) {
-  if (!url || job?.applicationMethod === "email") return false;
+  if (!url || job?.applicationMethod) return false;
   return portal(url.href) === "Keka" ? kekaApplyPath.test(url.pathname) && compatibleJob(job, url) : exactPage(job, url);
 }
 
@@ -215,7 +215,7 @@ async function approvalIssue(job, url) {
 
 async function canAutofill(job, url) {
   const settings = await preferences();
-  return !settings.paused && job.applicationMethod !== "email" && job.scheduled && exactPage(job, url) && settings.queuedAutofill === true &&
+  return !settings.paused && !job.applicationMethod && job.scheduled && exactPage(job, url) && settings.queuedAutofill === true &&
     await chrome.permissions.contains({origins: [queuedAutofillOrigin]});
 }
 
@@ -537,7 +537,7 @@ async function popupState(tabId) {
   const platform = portal(tab.url) || standardPlatform;
   const job = tabJob(jobs, saved, url);
   return {
-    platform: job?.applicationMethod === "email" ? "Apply by email" : platform, supported: Boolean(url) && job?.applicationMethod !== "email", resumeName: resume?.name ?? "",
+    platform: job?.applicationMethod === "email" ? "Apply by email" : job?.applicationMethod === "manual" ? "Manual application" : platform, supported: Boolean(url) && !job?.applicationMethod, resumeName: resume?.name ?? "",
     confirmationSupported: platform !== standardPlatform || exactPage(job, url),
     canSubmit: reviewable(job) && Boolean(resume) && submitDestination(job, url) && !saved?.submitRequested,
     origin: url?.origin ?? "",
@@ -572,6 +572,7 @@ async function fillTab(tabId, options) {
   const requisition = portalJobId(tab.url);
   if (!url) throw new Error("Open an employer application form.");
   const job = tabJob(jobs, existing, url);
+  if (job?.applicationMethod === "manual") return {blocked: "Apply on the listing and update its status in the tracker."};
   if (job?.applicationMethod === "email") return {blocked: "Use the email recipient in the hiring invitation."};
   const settings = await preferences();
   const trustedApplication = reviewable(job) && exactPage(job, url);

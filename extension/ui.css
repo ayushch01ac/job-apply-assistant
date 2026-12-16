@@ -57,7 +57,8 @@ button.secondary:hover { background: var(--mint); }
   letter-spacing: .03em;
 }
 .brand-name { font-weight: 700; }
-.topbar-inner button { margin-left: auto; }
+.topbar-inner .brand-name { margin-right: auto; }
+.topbar-inner { flex-wrap: wrap; }
 .page { max-width: 1080px; margin: auto; padding: 32px 24px 60px; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
 h1, h2, h3, p { margin: 0; }
@@ -95,7 +96,7 @@ h3 { font-size: 15px; line-height: 1.4; }
   border-radius: 6px;
   padding: 7px 9px;
 }
-.settings-grid { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 18px; margin-top: 18px; align-items: start; }
+.settings-grid { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; margin-top: 18px; align-items: start; }
 .settings { padding: 19px; }
 .settings > p { font-size: 14px; margin: 6px 0 15px; }
 .settings form { display: grid; gap: 9px; }
@@ -160,3 +161,28 @@ button.text-button:hover { text-decoration: underline; }
 @media (max-width: 670px) { .activity-heading { align-items: flex-start; flex-direction: column; } }
 
 #review-report { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 22rem; overflow-y: auto; }
+
+.dashboard .card { box-shadow: 0 2px 6px #17282108; }
+.dashboard .section-heading { padding-block: 6px; }
+.dashboard .settings { padding: clamp(16px, 2.4vw, 26px); }
+.dashboard .settings form { gap: 14px; }
+.dashboard .form-grid { gap: 13px 16px; }
+.dashboard .form-grid input { min-width: 0; min-height: 40px; }
+.dashboard .row-actions { flex-wrap: wrap; }
+.dashboard .job-row > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.dashboard .job-row .status-select { width: 9rem; }
+.dashboard a { color: var(--green); text-underline-offset: 3px; }
+.dashboard #run-review { margin: 0; padding: 12px 18px; }
+.dashboard .filters { background: #fafbf9; border-radius: 12px 12px 0 0; }
+@media (max-width: 670px) {
+  .dashboard .row-actions { max-width: 100%; }
+  .dashboard .topbar-inner { gap: 8px; }
+  .dashboard .brand-name { flex: 1 1 calc(100% - 50px); }
+  .dashboard .activity-row summary { flex-wrap: wrap; }
+  .dashboard .activity-result { margin-left: 18px; }
+}
+@media (max-width: 460px) {
+  .dashboard .form-grid { grid-template-columns: 1fr; }
+  .dashboard .page { padding-top: 20px; }
+  .dashboard input, .dashboard select { max-width: 100%; }
+}

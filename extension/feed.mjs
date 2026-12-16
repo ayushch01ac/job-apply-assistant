@@ -19,7 +19,7 @@ export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => 
         if (!webUrl(raw?.url)) throw new Error("Missing or invalid HTTPS application URL.");
         const {company, title, location, requisition, url} = raw;
         const job = {company, title, location, requisition, url};
-        if (raw.applicationMethod === "email") job.applicationMethod = "email";
+        if (["email", "manual"].includes(raw.applicationMethod)) job.applicationMethod = raw.applicationMethod;
         normalizeJob(job);
         return [job];
       } catch (error) {

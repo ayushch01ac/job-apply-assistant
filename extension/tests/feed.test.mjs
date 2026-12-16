@@ -60,3 +60,12 @@ test("email invitations retain their source and manual route across feed imports
   assert.equal(jobs[0].applicationMethod, "email");
   assert.equal(jobs[0].url, email.url);
 });
+
+test("a sign-in listing keeps its manual route when imported into the tracker", () => {
+  const manual = {...job, applicationMethod: "manual", url: "https://jobs.example.org/listings/123"};
+  const [incoming] = feedJobs(feed([batch(new Date(now).toISOString(), [manual])]), now);
+  const [saved] = mergeJobs([], [incoming]).jobs;
+  assert.equal(saved.applicationMethod, "manual");
+  assert.equal(saved.url, manual.url);
+  assert.equal(saved.status, "Queued");
+});

@@ -44,7 +44,7 @@ function cleanJob(job) {
     throw new Error("Use an HTTPS application URL on a public employer or job board domain.");
   }
   return {company: company.trim(), title: title.trim(), location: location.trim(), requisition: requisition.trim(), url: apply.href,
-    ...(job.applicationMethod === "email" ? {applicationMethod: "email"} : {})};
+    ...(["email", "manual"].includes(job.applicationMethod) ? {applicationMethod: job.applicationMethod} : {})};
 }
 
 function jobKey(job) {

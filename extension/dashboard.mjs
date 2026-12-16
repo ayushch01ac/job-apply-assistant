@@ -83,6 +83,7 @@ function jobRow(job) {
   const body = element("div");
   body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
   body.append(listingLink(job));
+  if (job.applicationMethod === "manual") body.append(element("p", "Manual application · update the status after applying.", "muted"));
   if (job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
   if (job.appliedDate || job.evidence) {
     const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
@@ -90,7 +91,7 @@ function jobRow(job) {
   }
   const actions = element("div", "", "row-actions");
   if (["Queued", "Needs review"].includes(job.status) && job.url) {
-    const open = element("button", job.applicationMethod === "email" ? "View invitation" : "Open", "secondary");
+    const open = element("button", job.applicationMethod === "email" ? "View invitation" : job.applicationMethod === "manual" ? "Apply manually" : "Open", "secondary");
     open.type = "button";
     open.addEventListener("click", run(() => openJob(job)));
     actions.append(open);

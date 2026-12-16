@@ -72,6 +72,67 @@
       <div id="activity"></div>
     </section>
 
+    <div class="settings-grid">
+      <section class="card settings">
+        <h2>Autofill profile</h2>
+        <p class="muted">Save the answers you want to use on application forms in this browser.</p>
+        <form id="profile">
+          <div class="form-grid">
+            <label>First name<input name="firstName" autocomplete="off"></label>
+            <label>Last name<input name="lastName" autocomplete="off"></label>
+            <label>Email<input name="email" type="email" autocomplete="off"></label>
+            <label>Phone<input name="phone" type="tel" autocomplete="off"></label>
+            <label>City<input name="city"></label>
+            <label>Country<input name="country"></label>
+            <label>Current employer<input name="employer"></label>
+            <label>Current role<input name="currentTitle"></label>
+            <label>Total work experience (years)<input name="experienceYears" type="number" min="0" step="any"></label>
+            <label>Preferred work location<input name="preferredLocation"></label>
+            <label>Notice period (days)<input name="noticePeriodDays" type="number" min="0" step="1"></label>
+            <label>Earliest joining date<input name="joiningDate" type="date"></label>
+            <label>Current annual CTC (LPA)<input name="currentCtcLpa" type="number" min="0" step="any"></label>
+            <label>Expected annual CTC (LPA)<input name="expectedCtcLpa" type="number" min="0" step="any"></label>
+            <label>LinkedIn URL<input name="linkedin" type="url"></label>
+            <label>Portfolio URL<input name="portfolio" type="url"></label>
+            <label>GitHub URL<input name="github" type="url"></label>
+          </div>
+          <button type="submit">Save profile</button>
+        </form>
+        <div id="profile-resume">
+          <div class="resume-row" id="resume-controls">
+            <label id="resume-upload-label" for="resume">Upload résumé PDF</label>
+            <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
+            <p id="resume-label" class="muted">No PDF saved.</p>
+            <p id="discovery-status" role="status"></p>
+            <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
+            <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
+          </div>
+        </div>
+      </section>
+      <section class="card settings">
+        <h2>Add a batch</h2>
+        <p class="muted">Paste the job search’s JSON block, TSV, or a tracker backup. Matching requisitions keep their existing status.</p>
+        <form id="import">
+          <label for="batch">Job batch</label>
+          <textarea id="batch" name="batch" rows="5" placeholder="Paste a TSV block or JSON" required></textarea>
+          <button type="submit">Import jobs</button>
+        </form>
+        <details>
+          <summary>Add one job</summary>
+          <form id="single">
+            <div class="form-grid">
+              <label>Company<input name="company" required></label>
+              <label>Role<input name="title" required></label>
+              <label>Location<input name="location"></label>
+              <label>Requisition<input name="requisition"></label>
+            </div>
+            <label>Apply URL<input name="url" type="url" placeholder="https://" required></label>
+            <button type="submit">Add job</button>
+          </form>
+        </details>
+      </section>
+    </div>
+
     <section class="card settings sync-card" aria-labelledby="sync-heading">
       <h2 id="sync-heading">Job sources</h2>
       <details id="manage-connections" hidden>
@@ -159,66 +220,6 @@
       </div>
     </details>
 
-    <div class="settings-grid">
-      <section class="card settings">
-        <h2>Add a batch</h2>
-        <p class="muted">Paste the job search’s JSON block, TSV, or a tracker backup. Matching requisitions keep their existing status.</p>
-        <form id="import">
-          <label for="batch">Job batch</label>
-          <textarea id="batch" name="batch" rows="5" placeholder="Paste a TSV block or JSON" required></textarea>
-          <button type="submit">Import jobs</button>
-        </form>
-        <details>
-          <summary>Add one job</summary>
-          <form id="single">
-            <div class="form-grid">
-              <label>Company<input name="company" required></label>
-              <label>Role<input name="title" required></label>
-              <label>Location<input name="location"></label>
-              <label>Requisition<input name="requisition"></label>
-            </div>
-            <label>Apply URL<input name="url" type="url" placeholder="https://" required></label>
-            <button type="submit">Add job</button>
-          </form>
-        </details>
-      </section>
-      <section class="card settings">
-        <h2>Autofill profile</h2>
-        <p class="muted">Save the answers you want to use on application forms in this browser.</p>
-        <form id="profile">
-          <div class="form-grid">
-            <label>First name<input name="firstName" autocomplete="off"></label>
-            <label>Last name<input name="lastName" autocomplete="off"></label>
-            <label>Email<input name="email" type="email" autocomplete="off"></label>
-            <label>Phone<input name="phone" type="tel" autocomplete="off"></label>
-            <label>City<input name="city"></label>
-            <label>Country<input name="country"></label>
-            <label>Current employer<input name="employer"></label>
-            <label>Current role<input name="currentTitle"></label>
-            <label>Total work experience (years)<input name="experienceYears" type="number" min="0" step="any"></label>
-            <label>Preferred work location<input name="preferredLocation"></label>
-            <label>Notice period (days)<input name="noticePeriodDays" type="number" min="0" step="1"></label>
-            <label>Earliest joining date<input name="joiningDate" type="date"></label>
-            <label>Current annual CTC (LPA)<input name="currentCtcLpa" type="number" min="0" step="any"></label>
-            <label>Expected annual CTC (LPA)<input name="expectedCtcLpa" type="number" min="0" step="any"></label>
-            <label>LinkedIn URL<input name="linkedin" type="url"></label>
-            <label>Portfolio URL<input name="portfolio" type="url"></label>
-            <label>GitHub URL<input name="github" type="url"></label>
-          </div>
-          <button type="submit">Save profile</button>
-        </form>
-        <div id="profile-resume">
-          <div class="resume-row" id="resume-controls">
-            <label id="resume-upload-label" for="resume">Upload résumé PDF</label>
-            <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
-            <p id="resume-label" class="muted">No PDF saved.</p>
-            <p id="discovery-status" role="status"></p>
-            <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
-            <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
-          </div>
-        </div>
-      </section>
-    </div>
   </main>
 </body>
 </html>
