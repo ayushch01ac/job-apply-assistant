@@ -298,6 +298,14 @@ test("a queued role becomes applied only after matching evidence from the correc
   const {searchPreferences} = await send({type: "state"});
   assert.equal(searchPreferences.role, "Backend");
   assert.equal(searchPreferences.includeUnlisted, false);
+  await send({type: "saveSetup", provider: "chatgpt", complete: true});
+  assert.deepEqual((await chrome.storage.local.get("setup")).setup, {provider: "chatgpt", complete: true});
+  assert.deepEqual(await send({type: "setPause", paused: true}), {paused: true});
+  await assert.rejects(send({type: "syncFeed"}), /Resume extension searches/);
+  assert.equal((await send({type: "state"})).sync.libraryFeedId, libraryId);
+  assert.equal((await send({type: "state"})).sync.paired, true);
+  await send({type: "setPause", paused: false});
+  assert.equal((await send({type: "syncFeed"})).added, 0);
   assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
   assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, false);
 

@@ -12,6 +12,7 @@
     <div class="topbar-inner">
       <span class="brand" aria-hidden="true">JA</span>
       <span class="brand-name">Job Apply Assistant</span>
+      <button id="global-pause" type="button" class="secondary">Pause searches and imports</button>
       <button id="export" type="button" class="secondary">Export tracker</button>
     </div>
   </header>
@@ -27,6 +28,34 @@
 
     <p id="message" class="message" role="status" hidden></p>
 
+    <details class="card settings" id="setup-panel" open>
+      <summary>Set up your job search</summary>
+      <label>Choose your assistant
+        <select id="setup-provider">
+          <option value="chatgpt">ChatGPT scheduled search</option>
+          <option value="claude">Claude Desktop</option>
+          <option value="mcp">Other desktop assistant with local MCP support</option>
+          <option value="local">Browser search only</option>
+        </select>
+      </label>
+      <h3>Upload your résumé</h3>
+      <p>Upload a text-based PDF to match job titles on public employer boards now and daily at 12:30 PM and 6 PM in your browser’s local time. Matches appear in Queue. Your PDF stays in this browser.</p>
+        <div class="resume-row">
+          <label for="resume">Upload résumé PDF</label>
+          <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
+          <p id="resume-label" class="muted">No PDF saved.</p>
+          <p id="discovery-status" role="status"></p>
+          <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
+          <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
+        </div>
+      <p id="setup-guide"></p>
+      <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
+      <textarea id="setup-copy-fallback" aria-label="Setup text to copy into your assistant" readonly hidden></textarea>
+      <a id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
+      <div id="setup-source"></div>
+      <button type="button" id="finish-setup">Finish setup</button>
+      <p id="setup-status" role="status"></p>
+    </details>
     <section class="card tracker" aria-label="Application tracker">
       <div id="filters" class="filters" aria-label="Filter applications">
         <button type="button" class="filter" data-status="Queued" aria-pressed="true">Queue</button>
@@ -76,7 +105,7 @@
           <button id="disconnect-library" type="button" class="secondary" hidden>Disconnect scheduled feed</button>
         </form>
       </details>
-      <details>
+      <details id="desktop-source">
         <summary>ChatGPT Desktop or Claude Desktop <span id="bridge-state" class="muted"></span></summary>
         <p class="muted">Start the local bridge with <code>npm start</code>, then use Job Apply Queue from your signed-in desktop assistant.</p>
         <form id="pair-bridge">
@@ -177,12 +206,7 @@
           </div>
           <button type="submit">Save profile</button>
         </form>
-        <div class="resume-row">
-          <label for="resume">Résumé PDF (optional)</label>
-          <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
-          <p id="resume-label" class="muted">No PDF saved.</p>
-          <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
-        </div>
+
       </section>
     </div>
   </main>

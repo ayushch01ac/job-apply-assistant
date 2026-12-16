@@ -1,3 +1,4 @@
+import {bindPause} from "./pause.mjs";
 import {request} from "./bridge.mjs";
 
 const find = id => document.getElementById(id);
@@ -94,3 +95,5 @@ try {
 } catch (error) {
   show(error.message, true);
 }
+
+void bindPause(find("global-pause"), message => show(message, true));

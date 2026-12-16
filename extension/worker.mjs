@@ -1,3 +1,4 @@
+import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
 import {normalizeSearchPreferences} from "./search.mjs";
 import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
@@ -29,7 +30,8 @@ async function savePreferences(next) {
 }
 
 async function scheduleSync() {
-  if (!(await preferences()).enabled) {
+  const settings = await preferences();
+  if (!settings.enabled || settings.paused) {
     await chrome.alarms.clear(feedAlarm);
   } else if (!(await chrome.alarms.get(feedAlarm))) {
     await chrome.alarms.create(feedAlarm, {periodInMinutes: 3});
@@ -42,6 +44,7 @@ async function pairingToken() {
 
 async function syncFeed() {
   const settings = await preferences();
+  if (settings.paused) throw new Error("Resume extension searches first.");
   if (!settings.enabled) throw new Error("Enable imports in the tracker first.");
   try {
     const token = await pairingToken();
@@ -208,7 +211,8 @@ async function approvalIssue(job, url) {
 }
 
 async function canAutofill(job, url) {
-  return job.applicationMethod !== "email" && job.scheduled && exactPage(job, url) && (await preferences()).queuedAutofill === true &&
+  const settings = await preferences();
+  return !settings.paused && job.applicationMethod !== "email" && job.scheduled && exactPage(job, url) && settings.queuedAutofill === true &&
     await chrome.permissions.contains({origins: [queuedAutofillOrigin]});
 }
 
@@ -238,6 +242,7 @@ async function autofillOpenJobs() {
 }
 
 async function autoRunOnTab(tabId, tab, context) {
+  if ((await preferences()).paused) return;
   if (!context?.autoOpened || context.autoChecked || !context.runId || !(await preferences()).enabled) return;
   const jobs = await getJobs();
   const job = jobs.find(item => item.id === context.jobId);
@@ -282,8 +287,36 @@ async function publicState() {
     approvedEmployers: (await approvedEmployers()).map(({company, origin}) => ({company, origin}))};
 }
 
-async function saveResume(resume) {
-  await chrome.storage.local.set({resume: validateResume(resume)});
+async function runResumeSearch() {
+  const {discovery} = await chrome.storage.local.get("discovery");
+  if (!discovery?.enabled || (await preferences()).paused) return;
+  try {
+    const jobs = await getJobs();
+    const result = await findResumeJobs(discovery.terms, fetch, jobs);
+    const batch = mergeJobs(jobs, result.jobs);
+    const status = `Last search ${new Date().toLocaleString()}. ${batch.added} new matches. ${result.failed} employer boards unavailable.`;
+    await chrome.storage.local.set({jobs: batch.jobs, discovery: {...discovery, status}});
+  } catch {
+    await chrome.storage.local.set({discovery: {...discovery, status: "Search failed. Retrying at the next scheduled time."}});
+  } finally {
+    await chrome.alarms.create(discoveryAlarm, {when: nextSearch()});
+  }
+}
+
+async function restoreSearchAlarm() {
+  const {discovery} = await chrome.storage.local.get("discovery");
+  if (discovery?.enabled && !(await preferences()).paused && !await chrome.alarms.get(discoveryAlarm)) {
+    await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
+  }
+}
+
+async function saveResume(resume, terms = []) {
+  const enabled = Array.isArray(terms) && terms.length > 0;
+  await chrome.storage.local.set({resume: validateResume(resume), discovery: {
+    enabled, terms: enabled ? terms.slice(0, 6000) : [], status: enabled ? "First search queued." : "Upload a text-based PDF to start matching."
+  }});
+  if (enabled && !(await preferences()).paused) await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
+  else await chrome.alarms.clear(discoveryAlarm);
   return publicState();
 }
 
@@ -337,9 +370,20 @@ async function changeState(message) {
       await chrome.storage.local.set({profile: normalizeProfile(message.profile)});
       return publicState();
     case "saveResume":
-      return saveResume(message.resume);
+      return saveResume(message.resume, message.terms);
+    case "toggleDiscovery": {
+      const {discovery} = await chrome.storage.local.get("discovery");
+      if (!discovery?.terms?.length) throw new Error("Upload a readable résumé first.");
+      const enabled = !discovery.enabled;
+      await chrome.storage.local.set({discovery: {...discovery, enabled, status: enabled ? "Search queued." : "Résumé search paused."}});
+      if (enabled && !(await preferences()).paused) await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
+      else await chrome.alarms.clear(discoveryAlarm);
+      return {};
+    }
     case "removeResume":
       await chrome.storage.local.remove("resume");
+      await chrome.storage.local.remove("discovery");
+      await chrome.alarms.clear(discoveryAlarm);
       return publicState();
     case "pairBridge": {
       if (typeof message.token !== "string" || !/^[\da-f]{64}$/.test(message.token)) {
@@ -375,6 +419,27 @@ async function changeState(message) {
     case "saveSearchPreferences":
       await chrome.storage.local.set({searchPreferences: normalizeSearchPreferences(message.values)});
       return {};
+    case "getPause":
+      return {paused: Boolean((await preferences()).paused)};
+    case "setPause": {
+      const paused = message.paused === true;
+      await savePreferences({paused});
+      await scheduleSync();
+      if (paused) await chrome.alarms.clear(discoveryAlarm);
+      else await restoreSearchAlarm();
+      return {paused};
+    }
+    case "saveSetup": {
+      const {provider, complete} = message;
+      if (!["chatgpt", "claude", "mcp", "local"].includes(provider)) throw new Error("Select an assistant.");
+      if (complete) {
+        if (!(await chrome.storage.local.get("resume")).resume) throw new Error("Upload your résumé first.");
+        if (provider === "chatgpt" && !(await preferences()).libraryFeedId) throw new Error("Connect your scheduled feed first.");
+        if (["claude", "mcp"].includes(provider) && !await pairingToken()) throw new Error("Pair your local bridge first.");
+      }
+      await chrome.storage.local.set({setup: {provider, complete: complete === true}});
+      return {};
+    }
     case "setSync": {
       if (message.enabled && !(await preferences()).libraryFeedId && !await pairingToken()) {
         throw new Error("Connect a scheduled feed or the local bridge first.");
@@ -411,6 +476,17 @@ async function changeState(message) {
       const {jobs: merged, added, duplicates} = mergeJobs(jobs, parseBatch(message.batch, report), report);
       await chrome.storage.local.set({jobs: merged});
       return {jobs: merged, added, duplicates, skipped};
+    }
+    case "addListingUrl": {
+      const url = webUrl(message.url);
+      if (!url || url.href.length > 2000 || /\/careers\/success\//i.test(url.pathname)) {
+        throw new Error("Enter the HTTPS URL for the original listing.");
+      }
+      await editJob(message.jobId, job => {
+        if (job.url) throw new Error("This role already has a saved listing.");
+        return {url: url.href};
+      });
+      return {};
     }
     case "jobStatus":
       return changeStatus(message.jobId, message.status);
@@ -777,23 +853,27 @@ if (chrome.alarms) {
     if (!(await chrome.alarms.get(reviewAlarm))) await chrome.alarms.create(reviewAlarm, {periodInMinutes: 1});
   };
   chrome.alarms.onAlarm.addListener(alarm => {
+    if (alarm.name === discoveryAlarm) serial(runResumeSearch).catch(() => {});
     if (alarm.name === feedAlarm) serial(syncFeed).catch(() => {});
     if (alarm.name === reviewAlarm) serial(expireRuns).catch(() => {});
   });
   chrome.runtime.onStartup.addListener(() => {
     serial(async () => {
+      await restoreSearchAlarm();
       await scheduleReview();
       await expireRuns();
       await scheduleSync();
       if ((await preferences()).enabled) await syncFeed();
     }).catch(() => {});
   });
-  chrome.runtime.onInstalled.addListener(() => {
+  chrome.runtime.onInstalled.addListener(details => {
+    if (details?.reason === "install") chrome.runtime.openOptionsPage();
     serial(async () => {
       if (buildDefaults.sync.libraryFeedId) {
         const {profile} = await getState();
         await chrome.storage.local.set({profile, sync: await preferences()});
       }
+      await restoreSearchAlarm();
       await scheduleReview();
       await chrome.alarms.clear("scheduled-shortlist");
       await scheduleSync();

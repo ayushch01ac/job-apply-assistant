@@ -18,6 +18,7 @@
     "service_worker": "worker.mjs",
     "type": "module"
   },
+  "host_permissions": ["https://boards-api.greenhouse.io/*"],
   "optional_host_permissions": [
     "https://*/*",
     "http://127.0.0.1/*"

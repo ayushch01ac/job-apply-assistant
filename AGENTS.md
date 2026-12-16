@@ -1,17 +1,19 @@
 # Job Apply Assistant
 
-This project helps a user discover jobs through their existing assistant, review them in a Chromium extension, and track applications locally. Keep the core workflow usable with the user's existing ChatGPT Plus subscription and local tools. Prefer deterministic JavaScript for validation, matching, form handling, and tracking. Keep a pasted JSON batch usable when a desktop connector or scheduled feed is unavailable.
+This project helps a user discover jobs from their résumé and through their existing assistant, review them in a Chromium extension, and track applications locally. Keep the core workflow usable with the user's existing ChatGPT Plus subscription and local tools. Prefer deterministic JavaScript for validation, matching, form handling, and tracking. Keep a pasted JSON batch usable when a desktop connector or scheduled feed is unavailable.
 
 ## Find the relevant code
 
 | Task | Start here |
 | --- | --- |
 | Job identity, deduplication, manual batch parsing, profile normalization | `extension/model.mjs` |
+| Local PDF extraction and recurring employer-board matching | `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
 | Scheduled Library and loopback feed ingestion | `extension/feed.mjs` |
-| Sync alarms, tab lifecycle, permissions, approvals and tracker writes | `extension/worker.mjs` |
+| Sync and discovery alarms, setup completion, tab lifecycle, approvals and serialized tracker writes | `extension/worker.mjs` |
 | Field recognition, résumé attachment, submission and receipt detection on a page | `extension/content.js` |
 | Attempts and activity history, encrypted backup and restore | `extension/runs.mjs`, `extension/backup.mjs` |
-| Tracker UI and copied search prompt, toolbar UI | `extension/dashboard.*`, `extension/popup.*` |
+| First-install setup, résumé handoff, saved listing links and toolbar controls | `extension/dashboard.*`, `extension/popup.*`, `extension/pause.mjs` |
+| Search preferences and ordinary copied prompt | `extension/search.mjs` |
 | Desktop tool and local queue | `plugins/job-apply-queue/server.mjs` (MCP), `bridge/server.mjs` (HTTP and disk), `plugins/job-apply-queue/settings.mjs` (shared settings) |
 
 ## Develop and verify
@@ -19,6 +21,15 @@ This project helps a user discover jobs through their existing assistant, review
 - Use Node.js 22 or later. The project uses native ES modules and the Node test runner. There is no build or package installation step.
 - Run the closest test first, for example `node --test extension/tests/model.test.mjs` for identity changes or `node --test extension/tests/forms.test.mjs` for page behavior. Run `npm test` from the root before handing off. The bridge integration test needs a loopback socket. Report a blocked test separately from a passing one.
 - For browser-facing changes, load `extension/` unpacked in a disposable Chrome or Brave profile and reload after edits. Use synthetic job and profile data. For bridge changes, `npm start` starts the local server and prints a private pairing token. See `README.md` for pairing and import steps.
+
+For setup or scheduling changes, run `node --test extension/tests/discovery.test.mjs extension/tests/worker.test.mjs`. In a disposable browser profile, finish setup, reopen the tracker, pause in the popup, and resume in the tracker. Close a listing tab and reopen it from **All** and **Application activity**. Exercise a legacy requisition-only record through **Add missing listing link**.
+
+## Setup and scheduling
+
+- Open setup on fresh install. Save the chosen provider and completion state per browser profile. Check for a saved résumé and the selected provider’s feed or pairing before marking setup complete. Browser-only setup works without a bridge.
+- Extract text locally with the bundled PDF.js files. The user explicitly copies and pastes the setup prompt to share résumé text with an assistant. Keep the PDF and extracted text out of job-board requests and public feeds.
+- Keep the local search’s 12:30 PM and 6 PM slots in the browser’s local time. Restore missing alarms on startup and respect both global pause and source-specific settings. Preserve pairing, feed selection and résumé when pausing. Provider-hosted schedules are managed in the provider account.
+- Use the saved HTTPS listing for **Visit listing** across statuses. Keep the tracked **Open** action available for application workflows. When adding a missing URL, preserve the existing job ID, status and attempts.
 
 ## Preserve project behavior
 

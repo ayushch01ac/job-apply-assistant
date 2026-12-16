@@ -1,22 +1,35 @@
 # Job Apply Assistant
 
-Keep a queue of jobs in Chrome or Brave, fill application forms with saved answers, and track which employers have received your application. To get started, all you need is a desktop browser and a job link. ChatGPT, Claude, and the local bridge are optional.
+Find jobs from your résumé, keep the original listings in one queue, and track your applications in Chrome or Brave. The extension can search public employer boards on your computer and import shortlists from your existing assistant account.
 
-## Install and add your first job
+## One-time setup
 
-1. On this GitHub page, choose **Code → Download ZIP**. Extract the ZIP into a folder you plan to keep. If you already cloned the repository, use that copy.
-2. Open a new tab. Enter `chrome://extensions` in Chrome or `brave://extensions` in Brave.
-3. Turn on **Developer mode**, click **Load unpacked**, and select the [extension](extension/) folder inside the extracted project. You can identify the right folder by the `manifest.json` file directly inside it.
-4. Click the browser’s **Extensions** toolbar button, choose **Job Apply Assistant**, then **Open application tracker**.
-5. In **Add a batch → Add one job**, enter a company, role, and HTTPS application link. Click **Add job**.
+1. Clone this repository, or choose **Code → Download ZIP** on GitHub and extract it into a folder you plan to keep.
+2. Open `chrome://extensions` or `brave://extensions`, enable **Developer mode**, and click **Load unpacked**. Select the [extension](extension/) folder containing `manifest.json`.
+3. The tracker opens on first install. Under **Set up your job search**, choose your assistant and upload a **selectable-text PDF up to 3 MB**. The PDF stays in this browser profile.
+4. Follow the row for your search method below, then click **Finish setup**. You can reopen setup through **Extensions → Job Apply Assistant → Open application tracker**.
 
-**Check your setup:** The role should appear under **Queue**. Click **Open** beside it to visit the listing. You can keep using the tracker this way without installing Node.js or connecting an account.
+| Search method | What to do once |
+| --- | --- |
+| ChatGPT scheduled search | Choose **Copy setup prompt with résumé text** and paste it into your signed-in ChatGPT account with tasks and Library access. Confirm the recurring task, paste the private feed link it returns into the tracker, and click **Connect scheduled feed**. |
+| Claude Desktop or another desktop assistant with local MCP support | Start and pair the local bridge, then register the queue tool using the desktop instructions below. Paste **Copy setup prompt with résumé text** into the connected assistant. Recurring runs depend on the client’s scheduling support. |
+| Browser search only | Uploading the résumé starts local matching. Choose **Finish setup** to save this choice. This path needs only the browser. |
 
-## Get jobs from an assistant
+**Check your setup.** The local search status shows the new match count and any unavailable boards. For a connected feed or bridge, click **Sync now** and check the last-sync message. Matches appear under **Queue** or **Needs review**.
 
-The simplest option works in a regular chat. In the tracker, save your criteria under **Job sources → Job-search preferences**, then click **Copy job-search prompt**. Paste it into your assistant and ask for JSON. Copy the returned JSON into **Add a batch** and click **Import jobs**. Importing the same requisition again preserves its existing status.
+## What runs after setup?
 
-For automatic imports, choose a connection below. First select **Import only** under **Job sources** if you want jobs to wait in the queue until you open them. Otherwise, sync can open up to three queued application tabs at a time.
+- **Résumé search** runs after upload, then at **12:30 PM and 6:00 PM in your computer’s local time** while the browser is running. It matches English résumé terms against job titles at Cloudflare, Elastic, GitLab, MongoDB, Razorpay, and Stripe, adding up to twelve new listings per run. Matches can span locations and seniority levels.
+- **Assistant imports** check enabled sources about every three minutes while the browser is running. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
+- **Pause searches and imports** in the popup or tracker stops local discovery and feed imports. **Resume searches and imports** uses the saved settings. To pause a scheduled task running in your assistant account, use that assistant’s task controls.
+
+## Reopen a closed tab
+
+Click **Visit listing** beside the job or in its expanded **Application activity** entry. It opens the saved URL in a new tab. If the job has left **Queue**, look under **Needs review** or **All**. For an older entry containing only a requisition ID, choose **Add missing listing link** and save the employer’s HTTPS URL once.
+
+## Other ways to add jobs
+
+Use **Add a batch → Add one job** for an individual listing. For a regular chat, save your criteria under **Job sources → Job-search preferences**, then paste **Copy job-search prompt** into the assistant. Paste its JSON reply into **Add a batch** and click **Import jobs**. Matching requisitions retain their existing status.
 
 <details>
 <summary><strong>Connect an existing ChatGPT scheduled search</strong></summary>
@@ -24,7 +37,7 @@ For automatic imports, choose a connection below. First select **Import only** u
 Use this if your ChatGPT task already writes job listings to a private JSON file in your Library. The extension reads that file while your browser is running.
 
 1. Sign in to the ChatGPT account that owns the file in the browser where you installed the extension.
-2. In the tracker, open **Job sources → ChatGPT scheduled search**. Paste the file’s Library link or file ID, click **Connect scheduled feed**, and approve browser access when prompted.
+2. In the tracker, open **ChatGPT scheduled search** in the setup panel or under **Job sources**. Paste the file’s Library link or file ID, click **Connect scheduled feed**, and approve browser access when prompted.
 3. Click **Sync now** and check the last-sync message. After that, the extension checks about every three minutes while imports are enabled.
 
 If you are configuring the task yourself, have it update the same Library file each run. Start with this empty feed:
@@ -38,20 +51,21 @@ Each batch needs a unique `id`, a current ISO 8601 `publishedAt` timestamp with 
 </details>
 
 <details>
-<summary><strong>Connect ChatGPT Desktop or Claude Desktop</strong></summary>
+<summary><strong>Set up the local bridge for a desktop assistant</strong></summary>
 
 Use this if you want your desktop assistant to send jobs directly to the tracker. The **bridge** is a small program running on your computer. It requires Node.js 22 or later and uses your existing desktop assistant account.
 
 1. Open a terminal in the extracted or cloned project folder containing `package.json`. Run `node --version` to check your version, then run `npm start`. Keep this terminal open.
-2. In the tracker, expand **Job sources → ChatGPT Desktop or Claude Desktop**. Paste the pairing token printed in the terminal, click **Connect local bridge**, and approve local access. Keep the token private.
+2. In the tracker, expand **ChatGPT Desktop or Claude Desktop** in the setup panel or under **Job sources**. Paste the pairing token printed in the terminal, click **Connect local bridge**, and approve local access. Keep the token private.
 3. Connect your assistant using **one** of the options below. Run its setup command in a second terminal in the same project folder.
 
 | Desktop assistant | One-time setup |
 | --- | --- |
 | ChatGPT Desktop with local plugin support | With the Codex CLI installed, run `codex plugin marketplace add "$(pwd)"` on macOS or Linux, or `codex plugin marketplace add (Get-Location).Path` in PowerShell. Restart the desktop app. In **Plugins**, open **job-apply-assistant-local** and install **Job Apply Queue**. Start a new local chat. |
 | Claude Desktop | Run `npm run --silent claude-config`. In Claude’s **Settings → Developer**, open `claude_desktop_config.json` and merge the printed `job-apply-queue` entry into `mcpServers`. Quit and reopen Claude. Check that the connector is available. |
+| Other desktop assistants with local MCP support | Run `npm run --silent claude-config` and register the printed command and arguments in the client’s local MCP settings. Enable the `queue_jobs` tool. |
 
-4. Paste the tracker’s **Copy job-search prompt** into the connected desktop chat. When it finds a match, allow the `queue_jobs` tool call if prompted. Click **Sync now** in the tracker and check the added count. A duplicate can legitimately produce zero additions.
+4. Paste the tracker’s **Copy setup prompt with résumé text** into the connected desktop chat. When it finds a match, allow the `queue_jobs` tool call if prompted. Click **Sync now** in the tracker and check the added count. A duplicate can legitimately produce zero additions.
 
 If the desktop app cannot find Node, run `node -p "process.execPath"`. For the ChatGPT plugin, use that absolute path as the command in `plugins/job-apply-queue/mcp.json` and refresh the plugin. Claude’s generated config already uses an absolute path.
 

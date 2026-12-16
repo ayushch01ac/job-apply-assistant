@@ -1,7 +1,10 @@
+import {bindPause} from "./pause.mjs";
+import {readResumeText} from "./resume-text.mjs";
+import {resumeTerms} from "./resume-discovery.mjs";
 import {normalizeSearchPreferences, searchPrompt} from "./search.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
-import {queuedAutofillOrigin, statuses} from "./model.mjs";
+import {queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
 import {feedOrigin, libraryOrigin} from "./feed.mjs";
 import {activityCsv, applicationActivity, lastEvent, methodOf, stages, reviewGroups, reviewText} from "./runs.mjs";
 
@@ -49,10 +52,37 @@ async function openJob(job) {
   if (job) await request("openJob", {jobId: job.id});
 }
 
+function listingLink(job) {
+  const url = webUrl(job.url);
+  if (!url) {
+    const details = element("details");
+    details.append(element("summary", "Add missing listing link"));
+    const form = element("form");
+    const input = element("input");
+    input.type = "url";
+    input.required = true;
+    input.placeholder = "https://…";
+    input.setAttribute("aria-label", "Original job listing URL");
+    form.append(input, element("button", "Save link", "secondary"));
+    form.addEventListener("submit", run(async () => {
+      await request("addListingUrl", {jobId: job.id, url: input.value.trim()});
+      show("Listing link saved.");
+    }));
+    details.append(form);
+    return details;
+  }
+  const link = element("a", "Visit listing · " + url.hostname);
+  link.href = url.href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
 function jobRow(job) {
   const row = element("article", "", "job-row");
   const body = element("div");
   body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
+  body.append(listingLink(job));
   if (job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
   if (job.appliedDate || job.evidence) {
     const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
@@ -130,7 +160,7 @@ function activityRow({job, attempts, status}, expandedJobs, expandedAttempts) {
     element("span", [job.requisition, count, `Last activity ${timeLabel.format(new Date(latest.at))}`].filter(Boolean).join(" · "), "muted"));
   const submitted = ["Applied", "Automatically applied"].includes(status);
   header.append(label, element("span", status, submitted ? "activity-result applied-result" : "activity-result"));
-  row.append(header, element("p", latest.detail, "activity-detail"));
+  row.append(header, listingLink(job), element("p", latest.detail, "activity-detail"));
   if (latest.fields.length) row.append(element("p", "Fields: " + latest.fields.join(", "), "activity-detail muted"));
   const list = element("div", "", "activity-attempts");
   list.append(...attempts.map(attempt => attemptRow(attempt, expandedAttempts)));
@@ -224,7 +254,7 @@ function setSync(sync = {}) {
   find("sync-toggle").hidden = !bridgePaired && !hasLibrary;
   find("disconnect-bridge").hidden = !bridgePaired;
   find("sync-toggle").textContent = syncEnabled ? "Pause imports" : "Enable imports";
-  find("sync-now").disabled = !syncEnabled;
+  find("sync-now").disabled = !syncEnabled || sync.paused === true;
   const when = sync.lastSync
     ? timeLabel.format(new Date(sync.lastSync)) : "";
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
@@ -241,6 +271,74 @@ function setSync(sync = {}) {
   find("queued-autofill").setAttribute("aria-pressed", String(queuedAutofill));
 }
 
+const guides = {
+  chatgpt: "Paste the setup prompt into your signed-in ChatGPT account with scheduled tasks and Library access. Confirm the schedule there, then paste the returned private feed link below.",
+  claude: "In a terminal in the project folder, run npm start. In a second terminal run npm run --silent claude-config. Merge its job-apply-queue entry into Claude Desktop’s Developer settings (mcpServers) and restart Claude. Pair below, then paste the prompt into your signed-in desktop assistant.",
+  mcp: "Start npm start in the project folder. Run npm run --silent claude-config in another terminal for the local MCP server command and arguments. Register them in your signed-in assistant, enable queue_jobs, then pair below and paste the prompt there.",
+  local: "Your résumé starts the browser search. You can connect an assistant later."
+};
+
+function setupView(provider) {
+  find("setup-copy-fallback").hidden = true;
+  find("setup-copy-fallback").value = "";
+  find("open-chatgpt").hidden = provider !== "chatgpt";
+  find("setup-provider").value = provider;
+  find("setup-guide").textContent = guides[provider];
+  find("assistant-prompt").hidden = provider === "local";
+  for (const [id, visible] of [["scheduled-source", provider === "chatgpt"], ["desktop-source", ["claude", "mcp"].includes(provider)]]) {
+    const source = find(id);
+    if (visible) {
+      find("setup-source").append(source);
+      source.open = true;
+    } else {
+      find("sync-heading").after(source);
+      source.open = false;
+    }
+  }
+}
+
+find("setup-provider").addEventListener("change", run(async () => {
+  const provider = find("setup-provider").value;
+  await request("saveSetup", {provider, complete: false});
+  setupView(provider);
+  find("setup-status").textContent = "";
+}));
+
+find("assistant-prompt").addEventListener("click", run(async () => {
+  const {resume} = await chrome.storage.local.get("resume");
+  if (!resume) throw new Error("Upload your résumé first.");
+  const bytes = Uint8Array.from(atob(resume.data), c => c.charCodeAt(0));
+  const text = (await readResumeText(new Blob([bytes]))).trim();
+  if (!text) throw new Error("Choose a PDF with selectable text.");
+  const provider = find("setup-provider").value;
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const instructions = provider === "chatgpt"
+    ? "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the task and feed were created."
+    : "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
+  const criteria = searchPrompt(savedSearch).split("\n").filter(line => !line.startsWith("Send only public job metadata")).join("\n");
+  const prompt = [instructions, criteria, "Use only public listings. Do not send emails or submit applications.",
+    provider !== "chatgpt" && "Call queue_jobs in groups of up to three.", "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
+  try {
+    await navigator.clipboard.writeText(prompt);
+  } catch {
+    const fallback = find("setup-copy-fallback");
+    fallback.hidden = false;
+    fallback.value = prompt;
+    fallback.focus();
+    fallback.select();
+    show("Copy the selected setup text and paste it into your assistant.");
+    return;
+  }
+  show("Copied. Paste into your chosen assistant to share the résumé text and setup request.");
+}));
+
+find("finish-setup").addEventListener("click", run(async () => {
+  await request("saveSetup", {provider: find("setup-provider").value, complete: true});
+  find("setup-status").textContent = "Setup saved for this browser profile.";
+  find("setup-panel").open = false;
+  show("Setup saved. You can reopen it to change your résumé or connection.");
+}));
+
 function setEmployers(approved = []) {
   find("employer-count").textContent = approved.length
     ? `Automatic submission approved for ${approved.map(item => item.company).join(", ")}.`
@@ -254,7 +352,7 @@ find("pair-bridge").addEventListener("submit", run(async () => {
   const result = await request("pairBridge", {token: field.value.trim()});
   field.value = "";
   setSync(result.sync);
-  await request("syncFeed");
+  if (!result.sync.paused) await request("syncFeed");
 }));
 find("disconnect-bridge").addEventListener("click", run(async () => {
   const result = await request("disconnectBridge");
@@ -266,7 +364,7 @@ find("connect-library").addEventListener("submit", run(async () => {
   if (!await chrome.permissions.request({origins: [libraryOrigin]})) return;
   const result = await request("connectLibrary", {id: find("library-feed").value});
   setSync(result.sync);
-  await request("syncFeed");
+  if (!result.sync.paused) await request("syncFeed");
 }));
 find("disconnect-library").addEventListener("click", run(async () => {
   const result = await request("disconnectLibrary");
@@ -309,7 +407,7 @@ find("sync-toggle").addEventListener("click", async () => {
   try {
     const result = await request("setSync", {enabled: !syncEnabled});
     setSync(result.sync);
-    if (result.sync.enabled) await request("syncFeed");
+    if (result.sync.enabled && !result.sync.paused) await request("syncFeed");
   } catch (error) {
     show(error.message, true);
   } finally {
@@ -351,6 +449,14 @@ find("auto-attach").addEventListener("click", run(async () => {
 function setProfile(profile) {
   for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
 }
+
+function setDiscovery(discovery) {
+  find("discovery-status").textContent = discovery?.status ?? "";
+  find("toggle-discovery").hidden = !discovery?.terms?.length;
+  find("toggle-discovery").textContent = discovery?.enabled ? "Pause résumé search" : "Resume job search";
+}
+
+find("toggle-discovery").addEventListener("click", run(() => request("toggleDiscovery")));
 
 function setResume(name) {
   find("resume-label").textContent = name || "No PDF saved.";
@@ -396,7 +502,10 @@ find("resume").addEventListener("change", run(async event => {
     reader.addEventListener("error", () => reject(reader.error));
     reader.readAsDataURL(file);
   });
-  setResume((await request("saveResume", {resume: {name: file.name, data}})).resumeName);
+  let terms = [];
+  try { terms = resumeTerms(await readResumeText(file)); }
+  catch { /* Keep password-protected and unreadable PDFs usable for attachment. */ }
+  setResume((await request("saveResume", {resume: {name: file.name, data}, terms})).resumeName);
   show("PDF saved in this browser profile.");
 }));
 find("remove-resume").addEventListener("click", run(async () => {
@@ -442,15 +551,19 @@ find("export").addEventListener("click", () => downloadFile(
 
 try {
   const {jobs: initial, profile, resumeName, sync, approvedEmployers, searchPreferences} = await request("state");
+  setDiscovery((await chrome.storage.local.get("discovery")).discovery);
   setSearch(searchPreferences);
   setJobs(initial);
   setProfile(profile);
   setResume(resumeName);
   setSync(sync);
-  find("scheduled-source").open = Boolean(sync.libraryFeedId);
+  const {setup} = await chrome.storage.local.get("setup");
+  setupView(setup?.provider ?? (sync.paired && !sync.libraryFeedId ? "mcp" : "chatgpt"));
+  find("setup-panel").open = !setup?.complete;
   setEmployers(approvedEmployers);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.discovery) setDiscovery(changes.discovery.newValue);
     if (changes.searchPreferences) setSearch(changes.searchPreferences.newValue);
     if (changes.jobs) setJobs(changes.jobs.newValue ?? []);
     if (changes.sync) setSync(changes.sync.newValue);
@@ -459,3 +572,5 @@ try {
 } catch (error) {
   show(error.message, true);
 }
+
+void bindPause(find("global-pause"), message => show(message, true));
