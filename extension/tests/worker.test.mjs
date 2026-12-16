@@ -298,6 +298,9 @@ test("a queued role becomes applied only after matching evidence from the correc
   const {searchPreferences} = await send({type: "state"});
   assert.equal(searchPreferences.role, "Backend");
   assert.equal(searchPreferences.includeUnlisted, false);
+  assert.equal((await send({type: "state"})).setup.complete, false);
+  await chrome.storage.local.remove("setup");
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt", complete: true});
   await send({type: "saveSetup", provider: "chatgpt", complete: true});
   assert.deepEqual((await chrome.storage.local.get("setup")).setup, {provider: "chatgpt", complete: true});
   assert.deepEqual(await send({type: "setPause", paused: true}), {paused: true});
@@ -308,5 +311,8 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await send({type: "syncFeed"})).added, 0);
   assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
   assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, false);
+  await chrome.storage.local.remove("setup");
+  await chrome.storage.local.set({discovery: {enabled: false, terms: ["software"]}});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "local", complete: true});
 
 });

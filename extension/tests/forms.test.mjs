@@ -23,6 +23,11 @@ class Input {
   dispatchEvent(event) { this.events.push(event.type); }
 }
 
+class Select extends Input {
+  get value() { return super.value; }
+  set value(value) { super.value = value; }
+}
+
 function forms(fields = []) {
   const context = vm.createContext({
     document: {
@@ -30,7 +35,7 @@ function forms(fields = []) {
       querySelector: () => ({querySelectorAll: () => []})
     },
     getComputedStyle: () => ({visibility: "visible"}),
-    HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {}, Event
+    HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: Select, Event
   });
   vm.runInContext(source, context);
   return context.jobApplyForms;
@@ -60,6 +65,31 @@ test("fills explicit fields and preserves typed answers, salary units and unknow
   assert.equal(result.filled, 4);
   assert.deepEqual([...result.review], ["expected ctc", "notice period"]);
   assert.deepEqual(first.events, ["input", "change"]);
+});
+
+test("matches saved employment details to the question and its units", () => {
+  const field = (label, options) => new Input(label, options);
+  const fields = [
+    field("What is your current CTC (in LPA)?", {type: "number"}),
+    field("Expected annual compensation in INR lakhs per annum"),
+    field("Notice period (in days)", {type: "number"}),
+    field("What is your notice period?"),
+    field("Total work experience (years)", {type: "number"}),
+    field("Preferred work location"), field("Portfolio URL"),
+    field("Current CTC (INR)", {name: "currentCtcLpa"}),
+    field("Notice period (months)", {id: "noticePeriodDays"}),
+    field("Notice period", {type: "number"}),
+    field("Notice period", {placeholder: "Months"}),
+    field("Years of experience with Java", {id: "experienceYears"}),
+    field("Current CTC (LPA)", {savedValue: "Already answered"}),
+    new Select("Notice period in days", {options: [{value: "zero", textContent: "0 days"}]}),
+    new Select("Total experience (years)", {options: [{value: "range", textContent: "3–5"}]})
+  ];
+  const answers = {...fixtureProfile, currentCtcLpa: "8.75", noticePeriodDays: "0",
+    experienceYears: "3.5", preferredLocation: "Example City", portfolio: "https://portfolio.example"};
+  assert.equal(forms(fields).fill(answers, null, true).filled, 8);
+  assert.deepEqual(fields.map(input => input.value), ["8.75", "20", "0", "0 days", "3.5",
+    "Example City", "https://portfolio.example", "", "", "", "", "", "Already answered", "zero", ""]);
 });
 
 test("a sign-in form gets no saved answers", () => {

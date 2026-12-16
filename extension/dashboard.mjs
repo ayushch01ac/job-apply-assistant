@@ -285,23 +285,27 @@ function setupView(provider) {
   find("setup-provider").value = provider;
   find("setup-guide").textContent = guides[provider];
   find("assistant-prompt").hidden = provider === "local";
-  for (const [id, visible] of [["scheduled-source", provider === "chatgpt"], ["desktop-source", ["claude", "mcp"].includes(provider)]]) {
-    const source = find(id);
-    if (visible) {
-      find("setup-source").append(source);
-      source.open = true;
-    } else {
-      find("sync-heading").after(source);
-      source.open = false;
-    }
-  }
+  find("scheduled-source").hidden = provider !== "chatgpt";
+  find("desktop-source").hidden = !["claude", "mcp"].includes(provider);
+}
+
+let setupComplete = false;
+function renderSetup(setup) {
+  setupComplete = setup.complete;
+  find("setup-panel").hidden = setupComplete;
+  find("manage-connections").hidden = !setupComplete;
+  const controls = find("connection-controls");
+  const target = find(setupComplete ? "manage-connections" : "setup-connections");
+  if (controls.parentElement !== target) target.append(controls);
+  find(setupComplete ? "profile-resume" : "setup-resume").append(find("resume-controls"));
+  find("finish-setup").textContent = setupComplete ? "Save connection settings" : "Finish setup";
+  setupView(setup.provider);
 }
 
 find("setup-provider").addEventListener("change", run(async () => {
   const provider = find("setup-provider").value;
-  await request("saveSetup", {provider, complete: false});
   setupView(provider);
-  find("setup-status").textContent = "";
+  if (!setupComplete) await request("saveSetup", {provider, complete: false});
 }));
 
 find("assistant-prompt").addEventListener("click", run(async () => {
@@ -333,10 +337,12 @@ find("assistant-prompt").addEventListener("click", run(async () => {
 }));
 
 find("finish-setup").addEventListener("click", run(async () => {
-  await request("saveSetup", {provider: find("setup-provider").value, complete: true});
-  find("setup-status").textContent = "Setup saved for this browser profile.";
-  find("setup-panel").open = false;
-  show("Setup saved. You can reopen it to change your résumé or connection.");
+  const wasComplete = setupComplete;
+  const setup = {provider: find("setup-provider").value, complete: true};
+  await request("saveSetup", setup);
+  renderSetup(setup);
+  find("manage-connections").open = false;
+  show(wasComplete ? "Connection settings saved." : "Setup complete. You can update your résumé under Autofill profile.");
 }));
 
 function setEmployers(approved = []) {
@@ -459,6 +465,7 @@ function setDiscovery(discovery) {
 find("toggle-discovery").addEventListener("click", run(() => request("toggleDiscovery")));
 
 function setResume(name) {
+  find("resume-upload-label").textContent = name ? "Replace résumé PDF" : "Upload résumé PDF";
   find("resume-label").textContent = name || "No PDF saved.";
   find("remove-resume").hidden = !name;
 }
@@ -550,19 +557,19 @@ find("export").addEventListener("click", () => downloadFile(
 ));
 
 try {
-  const {jobs: initial, profile, resumeName, sync, approvedEmployers, searchPreferences} = await request("state");
+  const {jobs: initial, profile, resumeName, sync, approvedEmployers, searchPreferences, setup} = await request("state");
   setDiscovery((await chrome.storage.local.get("discovery")).discovery);
   setSearch(searchPreferences);
   setJobs(initial);
   setProfile(profile);
   setResume(resumeName);
   setSync(sync);
-  const {setup} = await chrome.storage.local.get("setup");
-  setupView(setup?.provider ?? (sync.paired && !sync.libraryFeedId ? "mcp" : "chatgpt"));
-  find("setup-panel").open = !setup?.complete;
+  renderSetup(setup);
   setEmployers(approvedEmployers);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.setup?.newValue) renderSetup(changes.setup.newValue);
+    if (changes.resume) setResume(changes.resume.newValue?.name);
     if (changes.discovery) setDiscovery(changes.discovery.newValue);
     if (changes.searchPreferences) setSearch(changes.searchPreferences.newValue);
     if (changes.jobs) setJobs(changes.jobs.newValue ?? []);

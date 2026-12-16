@@ -7,7 +7,7 @@ Find jobs from your résumé, keep the original listings in one queue, and track
 1. Clone this repository, or choose **Code → Download ZIP** on GitHub and extract it into a folder you plan to keep.
 2. Open `chrome://extensions` or `brave://extensions`, enable **Developer mode**, and click **Load unpacked**. Select the [extension](extension/) folder containing `manifest.json`.
 3. The tracker opens on first install. Under **Set up your job search**, choose your assistant and upload a **selectable-text PDF up to 3 MB**. The PDF stays in this browser profile.
-4. Follow the row for your search method below, then click **Finish setup**. You can reopen setup through **Extensions → Job Apply Assistant → Open application tracker**.
+4. Follow the row for your search method below, then click **Finish setup**. On later visits the tracker opens directly to your applications. Update your PDF under **Autofill profile** or change your assistant under **Job sources → Manage connections**.
 
 | Search method | What to do once |
 | --- | --- |
@@ -37,7 +37,7 @@ Use **Add a batch → Add one job** for an individual listing. For a regular cha
 Use this if your ChatGPT task already writes job listings to a private JSON file in your Library. The extension reads that file while your browser is running.
 
 1. Sign in to the ChatGPT account that owns the file in the browser where you installed the extension.
-2. In the tracker, open **ChatGPT scheduled search** in the setup panel or under **Job sources**. Paste the file’s Library link or file ID, click **Connect scheduled feed**, and approve browser access when prompted.
+2. In the tracker, open **ChatGPT scheduled search** in the setup panel or under **Job sources → Manage connections**. Paste the file’s Library link or file ID, click **Connect scheduled feed**, and approve browser access when prompted.
 3. Click **Sync now** and check the last-sync message. After that, the extension checks about every three minutes while imports are enabled.
 
 If you are configuring the task yourself, have it update the same Library file each run. Start with this empty feed:
@@ -56,7 +56,7 @@ Each batch needs a unique `id`, a current ISO 8601 `publishedAt` timestamp with 
 Use this if you want your desktop assistant to send jobs directly to the tracker. The **bridge** is a small program running on your computer. It requires Node.js 22 or later and uses your existing desktop assistant account.
 
 1. Open a terminal in the extracted or cloned project folder containing `package.json`. Run `node --version` to check your version, then run `npm start`. Keep this terminal open.
-2. In the tracker, expand **ChatGPT Desktop or Claude Desktop** in the setup panel or under **Job sources**. Paste the pairing token printed in the terminal, click **Connect local bridge**, and approve local access. Keep the token private.
+2. In the tracker, expand **ChatGPT Desktop or Claude Desktop** in the setup panel or under **Job sources → Manage connections**. Paste the pairing token printed in the terminal, click **Connect local bridge**, and approve local access. Keep the token private.
 3. Connect your assistant using **one** of the options below. Run its setup command in a second terminal in the same project folder.
 
 | Desktop assistant | One-time setup |
@@ -73,7 +73,7 @@ If the desktop app cannot find Node, run `node -p "process.execPath"`. For the C
 
 ## Review an application
 
-- **Fill a form.** Save your details under **Autofill profile** and optionally add a résumé PDF. On a queued application page, open the extension and choose **Fill saved answers** or **Fill and attach saved PDF**. For email applications, choose **View invitation** in the tracker to find the recipient.
+- **Fill a form.** Save your details under **Autofill profile** and add or replace your résumé PDF there after setup. Optional answers include current and expected annual CTC in LPA, notice period in days, total work experience in years, preferred work location, and a portfolio URL. On a queued application page, open the extension and choose **Fill saved answers** or **Fill and attach saved PDF**. For email applications, choose **View invitation** in the tracker to find the recipient.
 - **Choose what happens automatically.** Queued autofill, résumé attachment, and data-processing consent each have their own control. **Review submission approval** lets you authorize a submission and optionally remember that employer on that site. Use **Clear employer approvals** to revoke saved approvals.
 - **Check the outcome.** Expand **Application activity** to see what happened. Complete login, CAPTCHA, or unanswered screening questions on the employer’s site. A recognized employer receipt marks a job **Applied**. You can also record the outcome manually.
 

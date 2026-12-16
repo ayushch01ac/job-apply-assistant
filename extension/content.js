@@ -11,12 +11,25 @@
     ["city", /^(?:city|current city|city of residence|current location|currentcity)$/],
     ["country", /^(?:country|country of residence|country or territory|country region)$/],
     ["linkedin", /^linkedin(?: profile)?(?: url| link)?$/],
+    ["portfolio", /^(?:personal (?:website|portfolio)|portfolio)(?: url| link| website)?$/],
+    ["preferredLocation", /^preferred (?:work |job )?(?:location|city)$/],
     ["github", /^github(?: profile)?(?: url| link)?$/],
     ["employer", /^(?:current employer|current company|current organization|current organisation)$/],
-    ["currentTitle", /^(?:current job title|current title|current designation|current position)$/],
-    ["joiningDate", /^(?:earliest (?:available )?(?:joining|start) date|available start date|date available to start|when can you start|available to start on|joining date)$/],
-    ["expectedCtcLpa", /^(?:annual )?expected (?:annual )?(?:ctc|salary|compensation)(?: in)? (?:inr )?(?:lpa|lakhs per annum|lakh per annum)(?: inr)?$/]
+    ["currentTitle", /^(?:current job title|current title|current designation|current position|current role)$/],
+    ["joiningDate", /^(?:earliest (?:available )?(?:joining|start) date|available start date|date available to start|when can you start|available to start on|joining date)$/]
   ];
+  const employmentUnits = {currentCtcLpa: "LPA", expectedCtcLpa: "LPA", noticePeriodDays: "days", experienceYears: "years"};
+
+  function employmentKey(label) {
+    const question = label.replace(/^(?:candidate|applicant) /, "").replace(/^(?:what is (?:your |the )?|your )/, "");
+    const pay = question.match(/^(?:annual )?(current|expected) (?:annual )?(?:ctc|salary|compensation)(?: in)? (?:inr )?(?:lpa|lakhs? per annum)(?: inr)?$/);
+    if (pay) return pay[1] === "current" ? "currentCtcLpa" : "expectedCtcLpa";
+    if (/^(?:current |official )?notice period(?: in)? days$/.test(question)) return "noticePeriodDays";
+    if (/^(?:current |official )?notice period$/.test(question)) return "noticePeriod";
+    if (/^(?:(?:total |overall )?(?:work |professional )?experience(?: in)? years|(?:total )?years of (?:work |professional )?experience)$/.test(question)) return "experienceYears";
+    return "";
+  }
+
   const autocomplete = {
     "given-name": "firstName", "family-name": "lastName", name: "fullName",
     email: "email", tel: "phone", "tel-national": "phone", "tel-country-code": "phoneCode", "address-level2": "city", "country-name": "country"
@@ -36,7 +49,13 @@
   function labels(field) {
     const aria = (field.getAttribute("aria-labelledby") ?? "").split(/\s+/)
       .map(id => id ? document.getElementById(id)?.textContent : "").filter(Boolean);
-    return [...Array.from(field.labels ?? [], label => label.textContent), ...aria,
+    const fieldLabels = Array.from(field.labels ?? [], label => {
+      if (!(field instanceof HTMLSelectElement) || !label.contains?.(field)) return label.textContent;
+      const copy = label.cloneNode(true);
+      copy.querySelector("select")?.remove();
+      return copy.textContent;
+    });
+    return [...fieldLabels, ...aria,
       field.getAttribute("aria-label"), field.getAttribute("placeholder"),
       field.getAttribute("data-automation-id"), field.name, field.id]
       .map(value => normalized(value?.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).replace(/^enter (?:your )?/, ""))
@@ -45,8 +64,13 @@
 
   function keyFor(field, candidates) {
     if (candidates.some(label => restricted.test(label))) return "";
-    const match = rules.find(([, pattern]) => candidates.some(label => pattern.test(label)));
-    if (match) return match[0];
+    // Use the displayed question before generic field names for answers with units.
+    const employment = employmentKey(candidates[0] ?? "");
+    if (employment) return employment;
+    for (const candidate of candidates) {
+      const match = rules.find(([, pattern]) => pattern.test(candidate));
+      if (match) return match[0];
+    }
     const hint = field.autocomplete?.split(/\s+/).at(-1);
     if (autocomplete[hint]) return autocomplete[hint];
     if (field.type === "email") return "email";
@@ -98,15 +122,19 @@
   }
 
   function dataFor(field, key, profile) {
-    const value = key === "fullName"
-      ? [profile.firstName, profile.lastName].filter(Boolean).join(" ")
-      : profile[key];
+    let value = profile[key];
+    if (key === "fullName") value = [profile.firstName, profile.lastName].filter(Boolean).join(" ");
+    if (key === "noticePeriod") value = profile.noticePeriodDays;
     if (key === "phoneCode") return field instanceof HTMLSelectElement ? dialingCode(field, profile)?.value ?? "" : "";
     if (key === "phone" && field.form) {
       const phone = phoneControls(field.form, profile);
       if (phone) return phone.dialing?.number ?? "";
     }
     if (!value) return "";
+    if (key === "noticePeriod") {
+      if (field.type === "number" || /\b(?:weeks?|months?|years?)\b/.test(normalized(field.placeholder))) return "";
+      value += value === "1" ? " day" : " days";
+    }
     if (key === "joiningDate") {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
       if (field.type === "date") return value;
@@ -119,6 +147,13 @@
     }
     if (field.type === "number" && (key === "phone" || !/^\d+(?:\.\d+)?$/.test(value))) return "";
     if (field instanceof HTMLSelectElement) {
+      const unit = employmentUnits[key];
+      if (unit) {
+        const suffix = value === "1" ? unit.replace(/s$/, "") : unit;
+        const answers = [value, value + " " + suffix].map(text => text.toLowerCase());
+        return [...field.options].find(option => !option.disabled && option.value &&
+          answers.includes(option.textContent.trim().toLowerCase()))?.value ?? "";
+      }
       return [...field.options].find(option => !option.disabled && option.value &&
         normalized(option.textContent) === normalized(value))?.value ?? "";
     }

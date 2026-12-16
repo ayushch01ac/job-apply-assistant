@@ -127,6 +127,9 @@ button.text-button:hover { text-decoration: underline; }
   .topbar-inner, .page { padding-inline: 15px; }
 }
 
+#setup-panel { margin-bottom: 18px; }
+#connection-controls { display: grid; justify-items: start; gap: 10px; margin-top: 14px; }
+#connection-controls details { width: 100%; margin-top: 0; }
 .sync-card { margin-top: 18px; }
 .sync-card #sync-status, .sync-card #employer-count { margin: 7px 0; }
 .popup dialog { margin: auto; padding: 14px; border: 1px solid var(--border); border-radius: 9px; width: 300px; }

@@ -4,7 +4,7 @@ import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./bac
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, downloadLibraryFeed, feedAlarm, feedOrigin, libraryFeedId, libraryOrigin} from "./feed.mjs";
 import {buildDefaults} from "./build-defaults.mjs";
-import {queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
+import {additionalProfileFields, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
@@ -148,7 +148,10 @@ async function approvedEmployers() {
 }
 
 async function profileDigest(profile, resume) {
-  const bytes = new TextEncoder().encode(JSON.stringify({profile, resume}));
+  // Empty optional answers must produce the same digest as a profile saved before they existed.
+  const answers = Object.fromEntries(Object.entries(profile).filter(([key, value]) =>
+    value || !Object.hasOwn(additionalProfileFields, key)));
+  const bytes = new TextEncoder().encode(JSON.stringify({profile: answers, resume}));
   return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))).join(".");
 }
 
@@ -360,8 +363,21 @@ async function saveContext(tabId, value) {
 
 async function changeState(message) {
   switch (message.type) {
-    case "state":
-      return {...await publicState(), searchPreferences: (await chrome.storage.local.get("searchPreferences")).searchPreferences};
+    case "state": {
+      const state = await publicState();
+      const stored = await chrome.storage.local.get(["setup", "searchPreferences"]);
+      let setup = stored.setup;
+      if (!setup) {
+        // Older installs can already have a working search without a wizard completion record.
+        const {discovery} = await chrome.storage.local.get("discovery");
+        const {libraryFeedId, paired} = state.sync;
+        const localSearch = state.resumeName && discovery?.terms?.length;
+        const provider = libraryFeedId ? "chatgpt" : paired ? "mcp" : localSearch ? "local" : "chatgpt";
+        setup = {provider, complete: Boolean(state.resumeName && (libraryFeedId || paired || localSearch))};
+        await chrome.storage.local.set({setup});
+      }
+      return {...state, setup, searchPreferences: stored.searchPreferences};
+    }
     case "exportBackup":
       return {file: await encryptBackup(await getState(), message.passphrase)};
     case "restoreBackup":

@@ -1,5 +1,13 @@
 import {combineRuns, normalizeRuns} from "./runs.mjs";
 
+export const additionalProfileFields = {
+  currentCtcLpa: "",
+  noticePeriodDays: "",
+  experienceYears: "",
+  preferredLocation: "",
+  portfolio: ""
+};
+
 export const defaultProfile = {
   firstName: "",
   lastName: "",
@@ -12,7 +20,8 @@ export const defaultProfile = {
   employer: "",
   currentTitle: "",
   joiningDate: "",
-  expectedCtcLpa: ""
+  expectedCtcLpa: "",
+  ...additionalProfileFields
 };
 
 export const statuses = ["Queued", "Needs review", "Applied", "Closed", "Skipped"];
