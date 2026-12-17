@@ -97,6 +97,8 @@ test("a queued role becomes applied only after matching evidence from the correc
   const send = (input, sender = ui) => new Promise((resolve, reject) =>
     onMessage(input, sender, reply => reply.ok ? resolve(reply.result) : reject(new Error(reply.error))));
   assert.deepEqual((await send({type: "state"})).jobs, []);
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "web", complete: false});
+  await assert.rejects(send({type: "saveSetup", provider: "web", complete: true}), /Upload your résumé/);
   const link = "https://example.wd1.myworkdayjobs.com/en-US/example/job/Noida/Developer_R99999";
   const job = {company: "Example", title: "Developer", requisition: "R99999", url: link};
   const imported = await send({type: "importJobs", batch: JSON.stringify([job])});
@@ -119,7 +121,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   await send({type: "confirmed", token: watch.token}, sender);
   assert.equal(await status(), "Applied");
 
-  await assert.rejects(send({type: "setSync", enabled: true}), /Connect a scheduled feed or the local bridge/);
+  await assert.rejects(send({type: "setSync", enabled: true}), /Connect a scheduled feed, web conversation or local bridge/);
   const paired = await send({type: "pairBridge", token});
   assert.equal(paired.sync.paired, true);
   assert.doesNotMatch(JSON.stringify(paired), new RegExp(token));
@@ -314,5 +316,32 @@ test("a queued role becomes applied only after matching evidence from the correc
   await chrome.storage.local.remove("setup");
   await chrome.storage.local.set({discovery: {enabled: false, terms: ["software"]}});
   assert.deepEqual((await send({type: "state"})).setup, {provider: "local", complete: true});
+
+  await send({type: "saveSetup", provider: "web", complete: true});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "web", complete: true});
+  await assert.rejects(send({type: "saveSetup", provider: "claude", complete: true}), /Pair your local bridge/);
+  await assert.rejects(send({type: "saveSetup", provider: "chatgpt", complete: true}), /Connect your scheduled feed/);
+  const chatUrl = "https://assistant.example/chat/search";
+  const connected = await send({type: "connectWebChat", url: chatUrl});
+  assert.equal(connected.sync.chatUrl, chatUrl);
+  assert.equal(connected.sync.enabled, true);
+  await send({type: "setPause", paused: true});
+  await assert.rejects(send({type: "syncFeed"}), /Resume extension searches/);
+  await send({type: "setPause", paused: false});
+  await assert.rejects(send({type: "syncFeed"}), /Open the connected conversation/);
+  await send({type: "setSync", enabled: false});
+  await send({type: "setSync", enabled: true});
+  openTabs = [{id: 50, url: chatUrl}];
+  const chatJob = {company: "Example Web", title: "Engineer", requisition: "web-01", url: "https://jobs.example/web-01", applicationMethod: "manual"};
+  chrome.scripting.executeScript = async () => [{result: [{publishedAt: new Date().toISOString(), jobs: [chatJob]}]}];
+  await send({type: "connectLibrary", id: libraryId});
+  assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, true);
+  assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
+  assert.deepEqual(await send({type: "syncFeed"}), {added: 1, opened: 0});
+  const savedChatJob = await get("web-01");
+  await send({type: "jobStatus", jobId: savedChatJob.id, status: "Applied"});
+  assert.deepEqual(await send({type: "syncFeed"}), {added: 0, opened: 0});
+  assert.equal((await get("web-01")).status, "Applied");
+  assert.equal((await send({type: "disconnectWebChat"})).sync.enabled, false);
 
 });

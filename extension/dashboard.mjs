@@ -1,7 +1,8 @@
 import {bindPause} from "./pause.mjs";
 import {readResumeText} from "./resume-text.mjs";
 import {resumeTerms} from "./resume-discovery.mjs";
-import {normalizeSearchPreferences, searchPrompt} from "./search.mjs";
+import {normalizeSearchPreferences, searchCriteria, searchPrompt} from "./search.mjs";
+import {conversationUrl, webSearchPrompt} from "./web-chat.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
@@ -252,14 +253,22 @@ function setSync(sync = {}) {
   const feed = find("library-feed");
   if (document.activeElement !== feed) feed.value = sync.libraryFeedId ?? "";
   find("disconnect-library").hidden = !hasLibrary;
-  find("sync-toggle").hidden = !bridgePaired && !hasLibrary;
+  const chatInput = find("chat-url");
+  if (document.activeElement !== chatInput) chatInput.value = sync.chatUrl || "";
+  const connectedUrl = webUrl(sync.chatUrl);
+  const reopen = find("reopen-chat");
+  reopen.hidden = !connectedUrl;
+  if (connectedUrl) reopen.href = connectedUrl.href;
+  else reopen.removeAttribute("href");
+  find("disconnect-chat").hidden = !sync.chatUrl;
+  find("sync-toggle").hidden = !bridgePaired && !hasLibrary && !sync.chatUrl;
   find("disconnect-bridge").hidden = !bridgePaired;
   find("sync-toggle").textContent = syncEnabled ? "Pause imports" : "Enable imports";
   find("sync-now").disabled = !syncEnabled || sync.paused === true;
   const when = sync.lastSync
     ? timeLabel.format(new Date(sync.lastSync)) : "";
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
-    : bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
+    : sync.chatUrl || bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
   find("sync-status").textContent = [summary, sync.error, ...(sync.skipped ?? [])].filter(Boolean).join(" ");
   resumeConsent = sync.resumeConsent === true;
   find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
@@ -273,6 +282,7 @@ function setSync(sync = {}) {
 }
 
 const guides = {
+  web: "Open a dedicated chat in your signed-in assistant, copy the search prompt with your résumé text, and paste it there. Your assistant can run the search on demand or on a schedule if your account supports it.",
   chatgpt: "Paste the setup prompt into your signed-in ChatGPT account with scheduled tasks and Library access. Confirm the schedule there, then paste the returned private feed link below.",
   claude: "In a terminal in the project folder, run npm start. In a second terminal run npm run --silent claude-config. Merge its job-apply-queue entry into Claude Desktop’s Developer settings (mcpServers) and restart Claude. Pair below, then paste the prompt into your signed-in desktop assistant.",
   mcp: "Start npm start in the project folder. Run npm run --silent claude-config in another terminal for the local MCP server command and arguments. Register them in your signed-in assistant, enable queue_jobs, then pair below and paste the prompt there.",
@@ -282,7 +292,9 @@ const guides = {
 function setupView(provider) {
   find("setup-copy-fallback").hidden = true;
   find("setup-copy-fallback").value = "";
-  find("open-chatgpt").hidden = provider !== "chatgpt";
+  find("open-chatgpt").hidden = !["web", "chatgpt"].includes(provider);
+  find("open-claude").hidden = provider !== "web";
+  find("web-source").hidden = provider !== "web";
   find("setup-provider").value = provider;
   find("setup-guide").textContent = guides[provider];
   find("assistant-prompt").hidden = provider === "local";
@@ -307,6 +319,7 @@ function renderSetup(setup) {
 find("setup-provider").addEventListener("change", run(async () => {
   const provider = find("setup-provider").value;
   setupView(provider);
+  await renderUpdateStatus();
   if (!setupComplete) await request("saveSetup", {provider, complete: false});
 }));
 
@@ -323,15 +336,24 @@ async function copySearch(update) {
   if (!text && !update) throw new Error("Choose a PDF with selectable text.");
   const provider = find("setup-provider").value;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const instructions = update
-    ? "Edit the existing job-search task. Use the reviewed preferences below. When new résumé text is supplied, replace superseded résumé references and skill summaries. Preserve schedule, feed, ledger and application history. Summarize what changed and confirm the edit."
-    : provider === "chatgpt"
-    ? "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the task and feed were created."
-    : "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
-  const criteria = searchPrompt(savedSearch).split("\n").filter(line => !line.startsWith("Send only public job metadata")).join("\n");
-  const prompt = [instructions, criteria, "Use only public listings. Do not send emails or submit applications.",
-    provider !== "chatgpt" && "Call queue_jobs in groups of up to three.", text && "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
-  if (update) {
+  const criteria = searchCriteria(savedSearch);
+  let instructions;
+  if (provider === "web") {
+    instructions = webSearchPrompt(criteria, timezone, update);
+  } else {
+    let task;
+    if (update) {
+      task = "Edit the existing job-search task. Use the reviewed preferences below. When new résumé text is supplied, replace superseded résumé references and skill summaries. Preserve schedule, feed, ledger and application history. Summarize what changed and confirm the edit.";
+    } else if (provider === "chatgpt") {
+      task = "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the task and feed were created.";
+    } else {
+      task = "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
+    }
+    instructions = [task, criteria, "Use only public listings. Do not send emails or submit applications.",
+      provider !== "chatgpt" && "Call queue_jobs in groups of up to three."].filter(Boolean).join("\n\n");
+  }
+  const prompt = [instructions, text && "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
+  if (update && provider !== "web") {
     copiedRevision = searchRevision;
     find("confirm-update").hidden = !searchRevision;
     find("update-fallback").hidden = true;
@@ -366,8 +388,11 @@ function openSearchReview() {
 find("review-search").addEventListener("click", openSearchReview);
 async function renderUpdateStatus() {
   const {searchRevision, confirmedSearchRevision, discovery} = await chrome.storage.local.get(["searchRevision", "confirmedSearchRevision", "discovery"]);
-  const hosted = find("setup-provider").value !== "local";
-  find("copy-update").hidden = !hosted;
+  const provider = find("setup-provider").value;
+  const hosted = ["claude", "chatgpt", "mcp"].includes(provider);
+  find("copy-update").hidden = provider === "local";
+  find("copy-update").textContent = provider === "web" ? "Copy updated browser-chat search" : "Copy update for existing task";
+  if (!hosted) find("confirm-update").hidden = true;
   find("update-status").textContent = hosted && searchRevision ? (confirmedSearchRevision === searchRevision ? "Assistant update confirmed." : "Assistant update pending. Copy the update and paste it into your existing task.") : "";
   find("skill-changes").textContent = discovery?.skillChanges || "";
 }
@@ -408,6 +433,21 @@ find("connect-library").addEventListener("submit", run(async () => {
   setSync(result.sync);
   if (!result.sync.paused) await request("syncFeed");
 }));
+find("connect-chat").addEventListener("submit", run(async () => {
+  const url = conversationUrl(find("chat-url").value.trim());
+  if (!await chrome.permissions.request({origins: [url.origin + "/*"]})) {
+    show("Site access was declined. You can paste the reply under Add a batch.");
+    return;
+  }
+  const {sync} = await request("connectWebChat", {url: url.href});
+  setSync(sync);
+  show("Conversation connected. Keep the job-search tab open for imports.");
+  if (!sync.paused) await request("syncFeed");
+}));
+find("disconnect-chat").addEventListener("click", run(async () => {
+  setSync((await request("disconnectWebChat")).sync);
+  show("Conversation disconnected.");
+}));
 find("disconnect-library").addEventListener("click", run(async () => {
   const result = await request("disconnectLibrary");
   setSync(result.sync);
@@ -444,7 +484,8 @@ find("search-preferences").addEventListener("submit", run(async () => {
 }));
 
 find("copy-prompt").addEventListener("click", run(async () => {
-  await navigator.clipboard.writeText(searchPrompt(savedSearch));
+  const prompt = find("setup-provider").value === "web" ? webSearchPrompt(searchCriteria(savedSearch)) : searchPrompt(savedSearch);
+  await navigator.clipboard.writeText(prompt);
   show("Job-search prompt copied.");
 }));
 

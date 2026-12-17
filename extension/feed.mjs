@@ -42,14 +42,14 @@ export async function downloadLibraryFeed(fileId, fetcher = fetch, onInvalid) {
   const response = await fetcher(`https://chatgpt.com/api/library/files/${id}/download`, {
     credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000)
   });
-  if (!response.ok) throw new Error("The private search feed is unavailable. Check your ChatGPT sign-in in Brave.");
+  if (!response.ok) throw new Error("The private search feed is unavailable. Check your ChatGPT sign-in in this browser profile.");
   const body = await response.text();
   if (body.length > 450_000) throw new Error("The private search feed is larger than expected.");
   let payload;
   try {
     payload = JSON.parse(body);
   } catch {
-    throw new Error("ChatGPT did not return the feed JSON. Check your ChatGPT sign-in in Brave.");
+    throw new Error("ChatGPT did not return the feed JSON. Check your ChatGPT sign-in in this browser profile.");
   }
   return feedJobs(payload, Date.now(), 6, onInvalid);
 }

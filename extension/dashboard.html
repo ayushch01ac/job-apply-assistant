@@ -141,7 +141,8 @@
         <div id="connection-controls">
           <label>Choose your assistant
             <select id="setup-provider">
-              <option value="chatgpt">ChatGPT scheduled search</option>
+              <option value="web">Signed-in browser chat (ChatGPT, Claude or another assistant)</option>
+              <option value="chatgpt">ChatGPT scheduled search with Library feed</option>
               <option value="claude">Claude Desktop</option>
               <option value="mcp">Other desktop assistant with local MCP support</option>
               <option value="local">Browser search only</option>
@@ -151,6 +152,17 @@
           <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
           <textarea id="setup-copy-fallback" aria-label="Setup text to copy into your assistant" readonly hidden></textarea>
           <a id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
+          <a id="open-claude" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" hidden>Open Claude</a>
+          <div id="web-source" hidden>
+            <form id="connect-chat">
+              <label for="chat-url">Job-search conversation URL (optional)</label>
+              <input id="chat-url" type="url" autocomplete="off" placeholder="Paste the address from the chat tab" required>
+              <p class="muted">Connect this conversation to import its formatted replies while the tab is open. You can also paste a reply under Add a batch.</p>
+              <button type="submit">Connect conversation</button>
+              <button id="disconnect-chat" type="button" class="secondary" hidden>Disconnect conversation</button>
+              <a id="reopen-chat" target="_blank" rel="noopener noreferrer" hidden>Open connected conversation</a>
+            </form>
+          </div>
           <details id="scheduled-source" open>
             <summary>ChatGPT scheduled search <span id="library-state" class="muted"></span></summary>
             <form id="connect-library">

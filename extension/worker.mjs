@@ -1,4 +1,5 @@
 import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
+import {conversationUrl, readWebChat} from "./web-chat.mjs";
 import {normalizeSearchPreferences} from "./search.mjs";
 import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
@@ -52,8 +53,9 @@ async function syncFeed() {
     const skipped = [];
     const report = source => reason => skipped.push(`${source} · ${reason}`);
     if (settings.libraryFeedId) sources.push(readScheduledFeed(settings.libraryFeedId, report("Scheduled")));
+    if (settings.chatUrl) sources.push(readWebChat(settings.chatUrl, report("Web chat")));
     if (token) sources.push(downloadFeed(token, fetch, report("Desktop")));
-    if (!sources.length) throw new Error("Connect a scheduled feed or the local bridge first.");
+    if (!sources.length) throw new Error("Connect a scheduled feed, web conversation or local bridge first.");
     const results = await Promise.allSettled(sources);
     const available = results.filter(result => result.status === "fulfilled");
     const sourceError = results.filter(result => result.status === "rejected").map(result => result.reason.message).join(" ");
@@ -379,10 +381,10 @@ async function changeState(message) {
       if (!setup) {
         // Older installs can already have a working search without a wizard completion record.
         const {discovery} = await chrome.storage.local.get("discovery");
-        const {libraryFeedId, paired} = state.sync;
+        const {libraryFeedId, chatUrl, paired} = state.sync;
         const localSearch = state.resumeName && discovery?.terms?.length;
-        const provider = libraryFeedId ? "chatgpt" : paired ? "mcp" : localSearch ? "local" : "chatgpt";
-        setup = {provider, complete: Boolean(state.resumeName && (libraryFeedId || paired || localSearch))};
+        const provider = libraryFeedId ? "chatgpt" : paired ? "mcp" : localSearch && !chatUrl ? "local" : "web";
+        setup = {provider, complete: Boolean(state.resumeName && (libraryFeedId || paired || chatUrl || localSearch))};
         await chrome.storage.local.set({setup});
       }
       return {...state, setup, searchPreferences: stored.searchPreferences};
@@ -421,11 +423,26 @@ async function changeState(message) {
       await scheduleSync();
       return publicState();
     }
-    case "disconnectBridge":
+    case "disconnectBridge": {
       await chrome.storage.local.remove("pairingToken");
-      if (!(await preferences()).libraryFeedId) await savePreferences({enabled: false, error: "", lastSync: null});
+      const {libraryFeedId, chatUrl} = await preferences();
+      if (!libraryFeedId && !chatUrl) await savePreferences({enabled: false, error: "", lastSync: null});
       await scheduleSync();
       return publicState();
+    }
+    case "connectWebChat": {
+      const url = conversationUrl(message.url);
+      if (!await chrome.permissions.contains({origins: [url.origin + "/*"]})) throw new Error("Grant access to the conversation site first.");
+      await savePreferences({chatUrl: url.href, enabled: true, error: ""});
+      await scheduleSync();
+      return publicState();
+    }
+    case "disconnectWebChat": {
+      const otherSource = (await preferences()).libraryFeedId || await pairingToken();
+      await savePreferences({chatUrl: "", error: "", ...(otherSource ? {} : {enabled: false, lastSync: null})});
+      await scheduleSync();
+      return publicState();
+    }
     case "connectLibrary": {
       const id = libraryFeedId(message.id);
       if (!id) throw new Error("Enter the ChatGPT Library link or file ID for your scheduled JSON feed.");
@@ -434,10 +451,12 @@ async function changeState(message) {
       await scheduleSync();
       return publicState();
     }
-    case "disconnectLibrary":
-      await savePreferences({libraryFeedId: "", ...(await pairingToken() ? {} : {enabled: false, error: "", lastSync: null})});
+    case "disconnectLibrary": {
+      const otherSource = (await preferences()).chatUrl || await pairingToken();
+      await savePreferences({libraryFeedId: "", error: "", ...(otherSource ? {} : {enabled: false, lastSync: null})});
       await scheduleSync();
       return publicState();
+    }
     case "setImportOnly":
       await savePreferences({importOnly: message.enabled === true});
       return preferences();
@@ -462,7 +481,7 @@ async function changeState(message) {
     }
     case "saveSetup": {
       const {provider, complete} = message;
-      if (!["chatgpt", "claude", "mcp", "local"].includes(provider)) throw new Error("Select an assistant.");
+      if (!["web", "chatgpt", "claude", "mcp", "local"].includes(provider)) throw new Error("Select an assistant.");
       if (complete) {
         if (!(await chrome.storage.local.get("resume")).resume) throw new Error("Upload your résumé first.");
         if (provider === "chatgpt" && !(await preferences()).libraryFeedId) throw new Error("Connect your scheduled feed first.");
@@ -472,8 +491,9 @@ async function changeState(message) {
       return {};
     }
     case "setSync": {
-      if (message.enabled && !(await preferences()).libraryFeedId && !await pairingToken()) {
-        throw new Error("Connect a scheduled feed or the local bridge first.");
+      const {chatUrl, libraryFeedId} = await preferences();
+      if (message.enabled && !chatUrl && !libraryFeedId && !await pairingToken()) {
+        throw new Error("Connect a scheduled feed, web conversation or local bridge first.");
       }
       await savePreferences({enabled: message.enabled === true, error: ""});
       await scheduleSync();

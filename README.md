@@ -11,11 +11,20 @@ Find jobs from your résumé, keep the original listings in one queue, and track
 
 | Search method | What to do once |
 | --- | --- |
-| ChatGPT scheduled search | Choose **Copy setup prompt with résumé text** and paste it into your signed-in ChatGPT account with tasks and Library access. Confirm the recurring task, paste the private feed link it returns into the tracker, and click **Connect scheduled feed**. |
+| Signed-in browser chat (ChatGPT, Claude or another assistant) | Open a dedicated job-search chat in the same browser profile. Paste **Copy setup prompt with résumé text** into the chat. Copy the conversation address back into the tracker and click **Connect conversation** to import its formatted replies. |
+| ChatGPT scheduled search with Library feed | Choose **Copy setup prompt with résumé text** and paste it into your signed-in ChatGPT account with tasks and Library access. Confirm the recurring task, paste the private feed link it returns into the tracker, and click **Connect scheduled feed**. |
 | Claude Desktop or another desktop assistant with local MCP support | Start and pair the local bridge, then register the queue tool using the desktop instructions below. Paste **Copy setup prompt with résumé text** into the connected assistant. Recurring runs depend on the client’s scheduling support. |
 | Browser search only | Uploading the résumé starts local matching. Choose **Finish setup** to save this choice. This path needs only the browser. |
 
 **Check your setup.** The local search status shows the new match count and any unavailable boards. For a connected feed or bridge, click **Sync now** and check the last-sync message. Matches appear under **Queue** or **Needs review**.
+
+### Using a signed-in browser without a desktop app
+
+For automatic imports, keep the connected conversation open. The extension checks that exact page about every three minutes for JSON job shortlists produced with its prompt. Choose **Sync now** to check immediately. Enable **Import only** before connecting if you want to review every job in the queue first.
+
+The assistant runs the search when you send the prompt. If the account supports recurring searches, the prompt asks it to schedule two daily runs. Check the assistant’s confirmation. If a run delivers its result to a different conversation, connect that conversation or paste the JSON under **Add a batch**. For an on-demand account, ask for the next shortlist in the same conversation. The extension’s scheduled employer-board search also runs while the browser is running.
+
+You can finish browser-chat setup with just the résumé and paste replies manually. To change the connected tab later, use **Job sources → Manage connections**. Use **Disconnect conversation** to stop reading it.
 
 ## What runs after setup?
 

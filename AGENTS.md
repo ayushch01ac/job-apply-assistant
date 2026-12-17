@@ -8,7 +8,7 @@ This project helps a user discover jobs from their résumé and through their ex
 | --- | --- |
 | Job identity, deduplication, manual batch parsing, profile normalization | `extension/model.mjs` |
 | Local PDF extraction and recurring employer-board matching | `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
-| Scheduled Library and loopback feed ingestion | `extension/feed.mjs` |
+| Scheduled Library, loopback and browser-chat imports | `extension/feed.mjs`, `extension/web-chat.mjs` |
 | Sync and discovery alarms, setup completion, tab lifecycle, approvals and serialized tracker writes | `extension/worker.mjs` |
 | Field recognition, résumé attachment, submission and receipt detection on a page | `extension/content.js` |
 | Attempts and activity history, encrypted backup and restore | `extension/runs.mjs`, `extension/backup.mjs` |
@@ -26,7 +26,7 @@ For setup or scheduling changes, run `node --test extension/tests/discovery.test
 
 ## Setup and scheduling
 
-- Open setup on fresh install. Save the chosen provider and completion state per browser profile. Check for a saved résumé and the selected provider’s feed or pairing before marking setup complete. Browser-only setup works without a bridge.
+- Open setup on fresh install. Save the chosen provider and completion state per browser profile. Check for a saved résumé and the selected provider’s feed or pairing before marking setup complete. Signed-in browser chat and local search work without a bridge or Library feed. Browser chat can import manually or poll a user-connected HTTPS conversation. Match the exact address again inside the top frame and accept only explicitly formatted public job shortlists.
 - Hide onboarding on completed installs. Keep connection changes under **Job sources → Manage connections** and the single résumé upload under **Autofill profile** after setup.
 - Extract text locally with the bundled PDF.js files. The user explicitly copies and pastes the setup prompt to share résumé text with an assistant. Keep the PDF and extracted text out of job-board requests and public feeds.
 - Keep the local search’s 12:30 PM and 6 PM slots in the browser’s local time. Restore missing alarms on startup and respect both global pause and source-specific settings. Preserve pairing, feed selection and résumé when pausing. Provider-hosted schedules are managed in the provider account.
