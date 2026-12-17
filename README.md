@@ -94,3 +94,7 @@ To move to another computer or browser profile, use **Back up or move to another
 ## Development
 
 From the project root, run `npm test` with Node.js 22 or later. The bridge integration test needs permission to open a local loopback socket. Project layout and contributor guidance are in [AGENTS.md](AGENTS.md).
+
+After setup, replace the PDF under **Autofill profile** or choose **Review and update job search** to edit preferences directly. Review detected skill changes, preferred roles and skills, joining availability, ordered locations, and optional last-priority cities with a minimum annual budget. Save the profile for browser discovery. For a hosted search, copy the update into the existing assistant task and mark it confirmed after the assistant verifies the edit. Copying shares the locally extracted résumé text when available.
+
+Browser discovery ranks title matches within each location tier. Separate places with commas. It recognizes city aliases, Delhi NCR and Remote India. It admits budget-dependent relocation matches only with recognizable annual pay in the public board description. The hosted search can also research comparable employer pay and cite evidence for unlisted roles.

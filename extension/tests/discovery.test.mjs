@@ -23,3 +23,17 @@ test("different résumés select different public jobs and outages allow partial
     assert.deepEqual((await findResumeJobs(terms, fetcher, jobs)).jobs, []);
   }
 });
+
+test("priority cities and disclosed relocation budgets filter board results before truncation", async () => {
+  const rows = [
+    ["Out of area", ""], ["Remote, India", ""], ["Sample City", "CTC: 12–20 LPA"],
+    ["Sample City", ""], ["Sample City", "CTC: 20–24 LPA"], ["Gurgaon", ""], ["Noida", ""]
+  ];
+  const fetcher = async url => ({ok: true, json: async () => ({jobs: url.includes("/gitlab/") ? rows.map(([location, content], i) => ({
+    id: i + 1, title: "Backend Engineer", absolute_url: "https://example.org/" + i, location: {name: location}, content
+  })) : []})});
+  const result = await findResumeJobs(resumeTerms("Backend Engineer"), fetcher, [], {
+    locations: "Gurugram, Delhi NCR, Remote India", relocation: "Sample City", relocationMin: "22"
+  });
+  assert.deepEqual(result.jobs.map(job => job.url.slice(-1)), ["5", "6", "1", "4"]);
+});

@@ -105,6 +105,7 @@
             <p id="resume-label" class="muted">No PDF saved.</p>
             <p id="discovery-status" role="status"></p>
             <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
+            <button type="button" id="review-search" class="secondary">Review and update job search</button>
             <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
           </div>
         </div>
@@ -173,18 +174,27 @@
         </div>
       </details>
       <label><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
-      <details>
+      <details id="search-review">
         <summary>Job-search preferences</summary>
+        <p id="skill-changes" class="muted"></p>
         <form id="search-preferences">
           <div class="form-grid">
             <label>Role and skills<input name="role" maxlength="200"></label>
             <label>Experience range<input name="experience" maxlength="200"></label>
-            <label>Preferred locations<input name="locations" maxlength="200"></label>
+            <label>Preferred skills (ranking)<input name="skills" maxlength="200"></label>
+            <label>Joining availability<input name="joining" maxlength="200"></label>
+            <label>Locations in priority order (comma-separated)<input name="locations" maxlength="200"></label>
+            <label>Last-priority relocation cities (comma-separated)<input name="relocation" maxlength="200"></label>
+            <label>Minimum relocation budget (₹ LPA)<input name="relocationMin" type="number" step="any" min="0.01"></label>
             <label>Compensation target<input name="compensation" maxlength="200"></label>
           </div>
           <label><input type="checkbox" name="includeUnlisted" checked> Include jobs with undisclosed pay</label>
           <button type="submit">Save search preferences</button>
         </form>
+        <p id="update-status" role="status"></p>
+        <button type="button" id="copy-update">Copy update for existing task</button>
+        <textarea id="update-fallback" aria-label="Task update to copy" readonly hidden></textarea>
+        <button type="button" class="secondary" id="confirm-update" hidden>My assistant confirmed the update</button>
       </details>
       <div class="row-actions">
         <button type="button" id="sync-toggle" hidden>Pause imports</button>

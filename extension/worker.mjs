@@ -295,7 +295,8 @@ async function runResumeSearch() {
   if (!discovery?.enabled || (await preferences()).paused) return;
   try {
     const jobs = await getJobs();
-    const result = await findResumeJobs(discovery.terms, fetch, jobs);
+    const {searchPreferences} = await chrome.storage.local.get("searchPreferences");
+    const result = await findResumeJobs(discovery.terms, fetch, jobs, searchPreferences);
     const batch = mergeJobs(jobs, result.jobs);
     const status = `Last search ${new Date().toLocaleString()}. ${batch.added} new matches. ${result.failed} employer boards unavailable.`;
     await chrome.storage.local.set({jobs: batch.jobs, discovery: {...discovery, status}});
@@ -314,9 +315,17 @@ async function restoreSearchAlarm() {
 }
 
 async function saveResume(resume, terms = []) {
-  const enabled = Array.isArray(terms) && terms.length > 0;
-  await chrome.storage.local.set({resume: validateResume(resume), discovery: {
-    enabled, terms: enabled ? terms.slice(0, 6000) : [], status: enabled ? "First search queued." : "Upload a text-based PDF to start matching."
+  const {discovery} = await chrome.storage.local.get("discovery");
+  const readable = Array.isArray(terms) && terms.length > 0;
+  const enabled = readable && !(discovery?.terms?.length && !discovery.enabled);
+  const vocabulary = ["Java", "Spring Boot", "Kafka", "Redis", "MySQL", "PostgreSQL", "MongoDB", "Hibernate", "Python", "React", "TypeScript", "Docker", "Kubernetes", "AWS", "Go", "Rust", "C++", "Azure", "GCP", "Django", "Node", "SQL"];
+  const before = new Set(discovery?.terms);
+  const after = new Set(terms);
+  const added = vocabulary.filter(skill => after.has(skill.toLowerCase()) && !before.has(skill.toLowerCase()));
+  const removed = vocabulary.filter(skill => before.has(skill.toLowerCase()) && !after.has(skill.toLowerCase()));
+  const skillChanges = readable ? [added.length && "Newly detected: " + added.join(", "), removed.length && "No longer detected: " + removed.join(", ")].filter(Boolean).join(". ") : "PDF text unavailable. Enter your preferred skills manually.";
+  await chrome.storage.local.set({resume: validateResume(resume), searchRevision: crypto.randomUUID(), discovery: {
+    enabled, skillChanges, terms: readable ? terms.slice(0, 6000) : [], status: enabled ? "First search queued." : readable ? "Résumé search paused." : "Upload a text-based PDF to start matching."
   }});
   if (enabled && !(await preferences()).paused) await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
   else await chrome.alarms.clear(discoveryAlarm);
@@ -433,8 +442,14 @@ async function changeState(message) {
       await savePreferences({importOnly: message.enabled === true});
       return preferences();
     case "saveSearchPreferences":
-      await chrome.storage.local.set({searchPreferences: normalizeSearchPreferences(message.values)});
+      await chrome.storage.local.set({searchPreferences: normalizeSearchPreferences(message.values), searchRevision: crypto.randomUUID()});
       return {};
+    case "confirmSearchUpdate": {
+      const {searchRevision} = await chrome.storage.local.get("searchRevision");
+      if (!message.revision || searchRevision !== message.revision) throw new Error("Search changed. Copy the latest update first.");
+      await chrome.storage.local.set({confirmedSearchRevision: searchRevision});
+      return {};
+    }
     case "getPause":
       return {paused: Boolean((await preferences()).paused)};
     case "setPause": {

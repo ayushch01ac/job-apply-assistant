@@ -301,6 +301,7 @@ function renderSetup(setup) {
   find(setupComplete ? "profile-resume" : "setup-resume").append(find("resume-controls"));
   find("finish-setup").textContent = setupComplete ? "Save connection settings" : "Finish setup";
   setupView(setup.provider);
+  void renderUpdateStatus();
 }
 
 find("setup-provider").addEventListener("change", run(async () => {
@@ -309,24 +310,36 @@ find("setup-provider").addEventListener("change", run(async () => {
   if (!setupComplete) await request("saveSetup", {provider, complete: false});
 }));
 
-find("assistant-prompt").addEventListener("click", run(async () => {
-  const {resume} = await chrome.storage.local.get("resume");
-  if (!resume) throw new Error("Upload your résumé first.");
-  const bytes = Uint8Array.from(atob(resume.data), c => c.charCodeAt(0));
-  const text = (await readResumeText(new Blob([bytes]))).trim();
-  if (!text) throw new Error("Choose a PDF with selectable text.");
+let copiedRevision;
+async function copySearch(update) {
+  const {resume, searchRevision} = await chrome.storage.local.get(["resume", "searchRevision"]);
+  if (!resume && !update) throw new Error("Upload your résumé first.");
+  let text = "";
+  if (resume) {
+    const bytes = Uint8Array.from(atob(resume.data), c => c.charCodeAt(0));
+    try { text = (await readResumeText(new Blob([bytes]))).trim(); }
+    catch (error) { if (!update) throw error; }
+  }
+  if (!text && !update) throw new Error("Choose a PDF with selectable text.");
   const provider = find("setup-provider").value;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const instructions = provider === "chatgpt"
+  const instructions = update
+    ? "Edit the existing job-search task. Use the reviewed preferences below. When new résumé text is supplied, replace superseded résumé references and skill summaries. Preserve schedule, feed, ledger and application history. Summarize what changed and confirm the edit."
+    : provider === "chatgpt"
     ? "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the task and feed were created."
     : "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
   const criteria = searchPrompt(savedSearch).split("\n").filter(line => !line.startsWith("Send only public job metadata")).join("\n");
   const prompt = [instructions, criteria, "Use only public listings. Do not send emails or submit applications.",
-    provider !== "chatgpt" && "Call queue_jobs in groups of up to three.", "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
+    provider !== "chatgpt" && "Call queue_jobs in groups of up to three.", text && "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
+  if (update) {
+    copiedRevision = searchRevision;
+    find("confirm-update").hidden = !searchRevision;
+    find("update-fallback").hidden = true;
+  }
   try {
     await navigator.clipboard.writeText(prompt);
   } catch {
-    const fallback = find("setup-copy-fallback");
+    const fallback = find(update ? "update-fallback" : "setup-copy-fallback");
     fallback.hidden = false;
     fallback.value = prompt;
     fallback.focus();
@@ -334,8 +347,30 @@ find("assistant-prompt").addEventListener("click", run(async () => {
     show("Copy the selected setup text and paste it into your assistant.");
     return;
   }
-  show("Copied. Paste into your chosen assistant to share the résumé text and setup request.");
+  show("Copied. Paste into your assistant to share the résumé text and search instructions.");
+}
+find("assistant-prompt").addEventListener("click", run(() => copySearch(false)));
+find("copy-update").addEventListener("click", run(async () => {
+  if (!find("search-preferences").reportValidity()) return;
+  await saveSearchForm();
+  await copySearch(true);
 }));
+find("confirm-update").addEventListener("click", run(async () => {
+  await request("confirmSearchUpdate", {revision: copiedRevision});
+  find("confirm-update").hidden = true;
+}));
+function openSearchReview() {
+  find("search-review").open = true;
+  find("search-preferences").elements.role.focus();
+}
+find("review-search").addEventListener("click", openSearchReview);
+async function renderUpdateStatus() {
+  const {searchRevision, confirmedSearchRevision, discovery} = await chrome.storage.local.get(["searchRevision", "confirmedSearchRevision", "discovery"]);
+  const hosted = find("setup-provider").value !== "local";
+  find("copy-update").hidden = !hosted;
+  find("update-status").textContent = hosted && searchRevision ? (confirmedSearchRevision === searchRevision ? "Assistant update confirmed." : "Assistant update pending. Copy the update and paste it into your existing task.") : "";
+  find("skill-changes").textContent = discovery?.skillChanges || "";
+}
 
 find("finish-setup").addEventListener("click", run(async () => {
   const wasComplete = setupComplete;
@@ -396,12 +431,16 @@ function setSearch(values) {
   }
 }
 
-find("search-preferences").addEventListener("submit", run(async event => {
-  const form = event.target;
+async function saveSearchForm() {
+  const form = find("search-preferences");
   const values = {...Object.fromEntries(new FormData(form)), includeUnlisted: form.elements.includeUnlisted.checked};
-  await request("saveSearchPreferences", {values});
+  if (Boolean(values.relocation.trim()) !== Boolean(values.relocationMin)) throw new Error("Enter both relocation cities and their minimum budget.");
+  if (JSON.stringify(normalizeSearchPreferences(values)) !== JSON.stringify(savedSearch)) await request("saveSearchPreferences", {values});
   setSearch(values);
-  show("Preferences saved for the copied search prompt.");
+}
+find("search-preferences").addEventListener("submit", run(async () => {
+  await saveSearchForm();
+  show("Search preferences saved.");
 }));
 
 find("copy-prompt").addEventListener("click", run(async () => {
@@ -514,6 +553,7 @@ find("resume").addEventListener("change", run(async event => {
   try { terms = resumeTerms(await readResumeText(file)); }
   catch { /* Keep password-protected and unreadable PDFs usable for attachment. */ }
   setResume((await request("saveResume", {resume: {name: file.name, data}, terms})).resumeName);
+  if (setupComplete) openSearchReview();
   show("PDF saved in this browser profile.");
 }));
 find("remove-resume").addEventListener("click", run(async () => {
@@ -569,6 +609,7 @@ try {
   setEmployers(approvedEmployers);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
+    if (changes.searchRevision || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
     if (changes.setup?.newValue) renderSetup(changes.setup.newValue);
     if (changes.resume) setResume(changes.resume.newValue?.name);
     if (changes.discovery) setDiscovery(changes.discovery.newValue);
