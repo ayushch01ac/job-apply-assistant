@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {defaultProfile, mergeJobs, normalizeJob, parseBatch, portal, portalJobId, todayLocal, webUrl} from "../model.mjs";
+import {canScheduleJob, defaultProfile, mergeJobs, normalizeJob, parseBatch, portal, portalJobId, todayLocal, webUrl} from "../model.mjs";
 
 const original = {company: "Example", title: "Engineer", requisition: "R-1234", status: "Applied",
   url: "https://careers.example.com/jobs/R-1234"};
@@ -77,4 +77,14 @@ test("partial imports keep valid rows and report the original row number", () =>
   assert.equal(mergeJobs([], rows, report).added, 1);
   assert.match(skipped[0], /Row 1/);
   assert.match(skipped[1], /Row 3/);
+});
+
+test("only unattempted direct listings can enter a scheduled run", () => {
+  const job = normalizeJob({...original, status: "Queued"});
+  assert.equal(canScheduleJob(job), true);
+  for (const change of [{url: ""}, {applicationMethod: "manual"}, {applicationMethod: "email"},
+    {status: "Needs review"}, {status: "Applied"}, {launched: true}, {appliedDate: "2026-01-01"},
+    {runs: [{events: [{code: "submission_result_unknown"}]}]}]) {
+    assert.equal(canScheduleJob({...job, ...change}), false);
+  }
 });

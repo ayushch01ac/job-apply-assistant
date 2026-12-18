@@ -86,6 +86,15 @@ h3 { font-size: 15px; line-height: 1.4; }
 .job-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; }
 .job-row + .job-row { border-top: 1px solid var(--border); }
 .job-row p { font-size: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+button.queue-action {
+  color: var(--green);
+  background: transparent;
+  min-height: 0;
+  padding: 0 3px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+button.queue-action:hover { background: var(--mint); }
 .evidence { color: var(--muted); }
 .row-actions { display: flex; align-items: center; gap: 8px; flex: none; }
 .empty { padding: 24px 18px; }

@@ -37,6 +37,20 @@ export function webUrl(value) {
   return null;
 }
 
+// Opening a tab, restoring history or recording any attempt takes a role out
+// of background processing, even if the user later changes its status to Queued.
+export function canScheduleJob(job) {
+  return job?.status === "Queued" && !job.applicationMethod && !job.launched &&
+    !job.runs?.length && !job.appliedDate && Boolean(webUrl(job.url));
+}
+
+export function syncBlock(sync) {
+  if (sync.paused) return "Searches and imports are paused.";
+  if (!sync.enabled) return "Imports are off.";
+  if (sync.importOnly) return "Import only is on.";
+  return "";
+}
+
 export function portal(value) {
   const host = webUrl(value)?.hostname ?? "";
   if (host.endsWith(".keka.com")) return "Keka";
@@ -135,6 +149,7 @@ export function normalizeJob(input) {
     status: statuses.includes(input.status) ? input.status : "Queued",
     appliedDate: typeof input.appliedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.appliedDate) ? input.appliedDate : "",
     evidence: clean(input.evidence, 500),
+    ...(input.source === "board" ? {source: "board"} : {}),
     scheduled: input.scheduled === true,
     launched: input.launched === true,
     runs: normalizeRuns(input.runs)

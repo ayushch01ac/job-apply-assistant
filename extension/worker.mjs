@@ -7,7 +7,7 @@ import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./bac
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, downloadLibraryFeed, feedAlarm, feedOrigin, libraryFeedId, libraryOrigin} from "./feed.mjs";
 import {buildDefaults} from "./build-defaults.mjs";
-import {additionalProfileFields, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
+import {additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
@@ -69,7 +69,7 @@ async function syncFeed() {
       await chrome.storage.local.set({jobs: batch.jobs});
     }
     let opened = 0;
-    const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => !job.applicationMethod && job.scheduled && !job.launched && job.status === "Queued").slice(0, 3);
+    const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => job.scheduled && canScheduleJob(job)).slice(0, 3);
     const batchId = crypto.randomUUID();
     for (const job of toOpen) {
       const runId = await startRun(job.id, "Scheduled", "open", "tab_opening", "Opening a match from the local queue.", {launched: true, status: "Needs review"}, batchId);
@@ -208,7 +208,7 @@ async function approvalIssue(job, url) {
     return {stage: "form", code: "requisition_or_origin_changed", detail: "The tab moved away from the queued application link. Check the destination in Brave."};
   }
   const approval = (await approvedEmployers()).find(row => row.origin === url.origin && row.company === job.company);
-  if (!approval) return {stage: "authorization", code: "employer_not_approved", detail: "Approve this employer from its queued application tab."};
+  if (!approval) return {stage: "authorization", code: "employer_not_approved", detail: "No saved employer approval. Open the application form and choose Review submission approval in the extension, or enable queued autofill in Permissions to fill without submitting."};
   const {profile, resume} = await getState();
   if (!resume) return {stage: "resume", code: "resume_not_saved", detail: "Save a résumé PDF in the tracker before applying."};
   if (approval.digest !== await profileDigest(profile, resume)) {
@@ -252,12 +252,16 @@ async function autofillOpenJobs() {
 }
 
 async function autoRunOnTab(tabId, tab, context) {
-  if ((await preferences()).paused) return;
-  if (!context?.autoOpened || context.autoChecked || !context.runId || !(await preferences()).enabled) return;
+  if (!context?.autoOpened || context.autoChecked || !context.runId) return;
   const jobs = await getJobs();
   const job = jobs.find(item => item.id === context.jobId);
   if (!reviewable(job) || !canInterrupt(job.runs?.find(run => run.id === context.runId))) return;
   await saveContext(tabId, {...context, autoChecked: true});
+  const block = syncBlock(await preferences());
+  if (block) {
+    await pauseRun(job.id, context.runId, "open", "automation_paused", block);
+    return;
+  }
   const url = webUrl(tab.url);
   if (!url) {
     await pauseRun(job.id, context.runId, "form", "tab_url_unavailable", "Brave could not read the final application URL. Check the open tab.");
@@ -304,7 +308,7 @@ async function runResumeSearch() {
     const jobs = await getJobs();
     const {searchPreferences} = await chrome.storage.local.get("searchPreferences");
     const result = await findResumeJobs(discovery.terms, fetch, jobs, searchPreferences);
-    const batch = mergeJobs(jobs, result.jobs);
+    const batch = mergeJobs(jobs, result.jobs.map(job => ({...job, source: "board"})));
     const status = `Last search ${new Date().toLocaleString()}. ${batch.added} new matches. ${result.failed} employer boards unavailable.`;
     await chrome.storage.local.set({jobs: batch.jobs, discovery: {...discovery, status}});
   } catch {
@@ -571,6 +575,19 @@ async function changeState(message) {
     }
     case "jobStatus":
       return changeStatus(message.jobId, message.status);
+    case "setJobScheduled": {
+      const {setup} = await chrome.storage.local.get("setup");
+      if (!setup?.complete) throw new Error("Finish setup before scheduling applications.");
+      const block = syncBlock(await preferences());
+      if (message.enabled && block) throw new Error(block);
+      await editJob(message.jobId, job => {
+        if (!canScheduleJob(job) || activeFlows.has(job.id) || job.url !== message.url) {
+          throw new Error("This listing changed or has already been opened or attempted. Check the role and Activity.");
+        }
+        return {scheduled: message.enabled === true};
+      });
+      return {};
+    }
     case "openJob": {
       const jobs = await getJobs();
       const job = jobs.find(item => item.id === message.jobId);
@@ -586,7 +603,7 @@ async function changeState(message) {
         }
       }
       await openJob(job, true);
-      if (job.scheduled && !job.launched) await editJob(job.id, () => ({launched: true}));
+      if (!job.launched) await editJob(job.id, () => ({launched: true}));
       return {};
     }
     default:

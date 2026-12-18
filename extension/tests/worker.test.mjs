@@ -364,6 +364,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
   assert.deepEqual(await send({type: "syncFeed"}), {added: 1, opened: 0});
   const savedChatJob = await get("web-01");
+  await assert.rejects(send({type: "setJobScheduled", jobId: savedChatJob.id, url: chatJob.url, enabled: true}), /Check the role/);
   const manualTab = await chrome.tabs.create({url: chatJob.url, active: true});
   const manual = await send({type: "popupState", tabId: manualTab.id});
   assert.equal(manual.supported, true);
@@ -426,4 +427,50 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await get("web-01")).status, "Applied");
   assert.equal((await send({type: "disconnectWebChat"})).sync.enabled, false);
 
+  // Local board matches start outside sync. Selecting one must not schedule its neighbors.
+  await send({type: "connectLibrary", id: libraryId});
+  const fetchFeed = globalThis.fetch;
+  globalThis.fetch = async url => ({ok: true, json: async () => ({jobs: url.includes("/gitlab/") ?
+    [1, 2].map(id => ({id, title: "Backend Engineer", absolute_url: "https://example.org/board/" + id})) : []})});
+  await chrome.storage.local.set({searchPreferences: {}, discovery: {enabled: true, terms: ["backend"]}});
+  onAlarm({name: "resume-job-search"});
+  const localJob = await get("1");
+  globalThis.fetch = fetchFeed;
+  assert.equal(localJob.source, "board");
+  assert.equal(localJob.scheduled, false);
+  assert.deepEqual(localJob.runs, []);
+  libraryJobs = [];
+  const schedule = {type: "setJobScheduled", jobId: localJob.id, url: localJob.url, enabled: true};
+  await assert.rejects(send({...schedule, url: localJob.url + "/changed"}), /Check the role/);
+  await send({type: "setPause", paused: true});
+  await assert.rejects(send(schedule), /paused/);
+  await send({type: "setPause", paused: false});
+  await send({type: "setImportOnly", enabled: true});
+  await assert.rejects(send(schedule), /Import only/);
+  await send({type: "setImportOnly", enabled: false});
+  await send(schedule);
+  await send({...schedule, enabled: false});
+  assert.equal((await send({type: "syncFeed"})).opened, 0);
+  await send(schedule);
+  await send({type: "setQueuedAutofill", enabled: false});
+  assert.deepEqual(await send({type: "syncFeed"}), {added: 0, opened: 1});
+  assert.deepEqual(createdTabs.at(-1), {url: localJob.url, active: false});
+  const result = await get("1");
+  assert.equal(result.status, "Needs review");
+  assert.equal(lastEvent(result.runs[0]).code, "employer_not_approved");
+  assert.equal((await get("2")).scheduled, false);
+  await send({type: "jobStatus", jobId: result.id, status: "Queued"});
+  await assert.rejects(send(schedule), /already been opened/);
+  assert.equal((await send({type: "syncFeed"})).opened, 0);
+  // Pause an in-flight tab before it loads. It must not fill, submit or start again.
+  const other = await get("2");
+  await send({type: "setQueuedAutofill", enabled: true});
+  await send({...schedule, jobId: other.id, url: other.url});
+  assert.equal((await send({type: "syncFeed"})).opened, 1);
+  await send({type: "setImportOnly", enabled: true});
+  onUpdated(tabs.size, {status: "complete"}, tabs.get(tabs.size));
+  assert.equal(lastEvent((await get("2")).runs[0]).code, "automation_paused");
+  await send({type: "setImportOnly", enabled: false});
+  onUpdated(tabs.size, {status: "complete"}, tabs.get(tabs.size));
+  assert.equal(lastEvent((await get("2")).runs[0]).code, "automation_paused");
 });

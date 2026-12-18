@@ -6,7 +6,7 @@ import {normalizeSearchPreferences, searchCriteria, searchPrompt} from "./search
 import {conversationUrl, webSearchPrompt} from "./web-chat.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
-import {queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
+import {canScheduleJob, syncBlock, queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
 import {feedOrigin, libraryOrigin} from "./feed.mjs";
 import {activityCsv, applicationActivity, lastEvent, methodOf, stages, reviewGroups, reviewText} from "./runs.mjs";
 
@@ -21,6 +21,8 @@ let savedSearch = normalizeSearchPreferences();
 let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
+let automationBlock = "";
+let syncHasError = false;
 let queuedAutofill = false;
 let autofillAccess = false;
 let resumeConsent = false;
@@ -83,13 +85,71 @@ function listingLink(job) {
   return link;
 }
 
+function attemptInfo(job) {
+  const line = element("p", "", "muted");
+  if (job.runs?.length) {
+    const count = job.runs.length;
+    const history = element("a", count === 1 ? "View 1 attempt" : `View ${count} attempts`);
+    history.href = "#history";
+    history.addEventListener("click", () => {
+      find("activity-filter").value = "all";
+      renderActivity();
+      const entry = find("activity").querySelector(`[data-job="${CSS.escape(job.id)}"]`);
+      if (entry) {
+        entry.open = true;
+        window.addEventListener("hashchange", () => entry.scrollIntoView({block: "center"}), {once: true});
+      }
+    });
+    line.append(history);
+    if (job.status === "Queued") line.append(" · Check the outcome before retrying.");
+    return line;
+  }
+  if (job.status !== "Queued") return null;
+
+  line.append("No attempt recorded · ");
+  if (!canScheduleJob(job)) {
+    if (!webUrl(job.url)) line.append("Add the listing link to continue.");
+    else if (job.applicationMethod === "manual") line.append("Manual only. Open the form and use the extension after signing in.");
+    else if (job.applicationMethod === "email") line.append("Apply by email using the invitation.");
+    else if (job.launched) line.append("Already opened or restored. Use Open to continue.");
+    else line.append("Check the previous application before continuing.");
+    return line;
+  }
+
+  if (!job.scheduled) line.append("Outside automatic sync. ");
+  if (automationBlock || (job.scheduled && syncHasError)) {
+    const settings = element("a", "Job sources");
+    settings.href = "#sources";
+    line.append(automationBlock || "A source reported a sync error.", " ", settings);
+    if (!job.scheduled) return line;
+  } else if (job.scheduled) {
+    line.append("Waiting for a successful sync (up to 3 tabs per sync).");
+  }
+
+  const toggle = element("button", job.scheduled ? "Keep in queue" : "Automate on sync", "queue-action");
+  toggle.type = "button";
+  toggle.addEventListener("click", run(async () => {
+    if (!job.scheduled && !confirm([
+      `Include ${job.title} at ${job.company} in automatic sync?`,
+      job.url,
+      "The extension can open this role, fill answers and attach your PDF according to your permissions. A matching saved employer approval can also submit it. Multi-step applications need separate approval."
+    ].join("\n\n"))) return;
+    await request("setJobScheduled", {jobId: job.id, url: job.url, enabled: !job.scheduled});
+    show(job.scheduled ? "Removed from automatic sync." : "Added to automatic sync. Check Needs review and Activity after it opens.");
+  }));
+  line.append(" ", toggle);
+  return line;
+}
+
 function jobRow(job) {
   const row = element("article", "", "job-row");
   const body = element("div");
-  body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
+  body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition, job.source === "board" && "Résumé match"].filter(Boolean).join(" · "), "muted"));
   body.append(listingLink(job));
-  if (job.applicationMethod === "manual") body.append(element("p", "Open the form and use the extension after signing in.", "muted"));
-  if (job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
+  const info = attemptInfo(job);
+  if (info) body.append(info);
+  if (job.status !== "Queued" && job.applicationMethod === "manual") body.append(element("p", "Open the form and use the extension after signing in.", "muted"));
+  if (job.status !== "Queued" && job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
   if (job.appliedDate || job.evidence) {
     const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
     body.append(element("p", details.join(" · "), "evidence"));
@@ -249,6 +309,12 @@ function setJobs(value) {
 }
 
 function setSync(sync = {}) {
+  const block = syncBlock(sync);
+  if (automationBlock !== block || syncHasError !== Boolean(sync.error)) {
+    syncHasError = Boolean(sync.error);
+    automationBlock = block;
+    render();
+  }
   syncEnabled = sync.enabled;
   find("import-only").checked = sync.importOnly === true;
   bridgePaired = sync.paired ?? bridgePaired;
