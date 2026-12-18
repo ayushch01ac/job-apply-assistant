@@ -1,6 +1,8 @@
+import {publicDetails} from "./matching.mjs";
 import {combineRuns, normalizeRuns} from "./runs.mjs";
 
 export const additionalProfileFields = {
+  javaYears:"", springYears:"", workMode:"", switchReason:"", answerBank:"",
   currentCtcLpa: "",
   noticePeriodDays: "",
   experienceYears: "",
@@ -24,7 +26,7 @@ export const defaultProfile = {
   ...additionalProfileFields
 };
 
-export const statuses = ["Queued", "Needs review", "Applied", "Closed", "Skipped"];
+export const statuses = ["Queued", "Needs review", "Applied", "Recruiter contacted", "Assessment", "Interview", "Offer", "Accepted", "Rejected", "Closed", "Skipped"];
 export const queuedAutofillOrigin = "https://*/*";
 
 export function webUrl(value) {
@@ -101,7 +103,11 @@ function canonical(value) {
   const platform = portal(value);
   const req = portalJobId(value);
   if (platform && req) return `${url.hostname}/${cmp(req)}`;
-  if (url.hostname.endsWith(".linkedin.com")) {
+  if (/(^|\.)naukri\.com$/.test(url.hostname)) {
+    const id=url.pathname.match(/\/job-listings-.*-(\d+)\/?$/)?.[1];
+    if (id) return "naukri.com/job/"+id;
+  }
+  if (/(^|\.)linkedin\.com$/.test(url.hostname)) {
     const id = url.pathname.match(/\/jobs\/view\/(?:[^/]+-)?(\d+)\/?$/i)?.[1];
     if (id) return `linkedin.com/jobs/view/${id}`;
   }
@@ -142,18 +148,39 @@ export function normalizeJob(input) {
   if (!url && !requisition) throw new Error(`Add a requisition ID or application link for ${company}.`);
   return {
     id: /^[\da-f-]{36}$/i.test(input.id ?? "") ? input.id : crypto.randomUUID(),
-    company, title, requisition, url,
+    ...publicDetails(input), company, title, requisition, url,
     ...(["email", "manual"].includes(input.applicationMethod) ? {applicationMethod: input.applicationMethod} : {}),
     location: clean(input.location),
     aliases: Array.isArray(input.aliases) ? input.aliases.map(value => clean(value)).filter(Boolean).slice(0, 15) : [],
     status: statuses.includes(input.status) ? input.status : "Queued",
     appliedDate: typeof input.appliedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.appliedDate) ? input.appliedDate : "",
+    milestones:Array.isArray(input.milestones)?input.milestones.filter(s=>statuses.includes(s)).slice(0,statuses.length):[],
+    rejectedAt:Number.isFinite(input.rejectedAt)?input.rejectedAt:0,
+    notes: clean(input.notes,2000), bookmark:input.bookmark===true,
+    remindAt:Number.isFinite(input.remindAt) && input.remindAt>0 && input.remindAt<253402214400000 ? input.remindAt : 0, reminded:input.reminded===true,
+    resumeUsed:clean(input.resumeUsed,180),
     evidence: clean(input.evidence, 500),
-    ...(input.source === "board" ? {source: "board"} : {}),
+    ...(["board","chat","library","desktop","manual"].includes(input.source) ? {source:input.source} : {}),
+    discoveredAt: Number.isFinite(input.discoveredAt) ? input.discoveredAt : Date.now(),
     scheduled: input.scheduled === true,
     launched: input.launched === true,
     runs: normalizeRuns(input.runs)
   };
+}
+
+function mergedDetails(saved, incoming) {
+  const details=publicDetails(incoming);
+  // Keep one coherent salary and evidence record. A missing or inferred
+  // amount must never overwrite a previously disclosed employer range.
+  const payKeys=["salaryType","salaryMinLpa","salaryMaxLpa","budgetDate","budgetUrl"];
+  const freshPay=details.salaryMaxLpa!=null || details.salaryMinLpa!=null;
+  const usePay=freshPay && (details.salaryType==="disclosed" || saved.salaryType!=="disclosed");
+  const base={...saved};
+  for (const key of payKeys) {
+    if (usePay) delete base[key];
+    else delete details[key];
+  }
+  return {...base,...details};
 }
 
 export function mergeJobs(existing, inputs, onInvalid) {
@@ -177,7 +204,8 @@ export function mergeJobs(existing, inputs, onInvalid) {
     }
     const saved = jobs[index];
     jobs[index] = {
-      ...saved,
+      ...mergedDetails(saved,job),
+      location:saved.location || job.location,
       url: saved.url || job.url,
       ...(["email", "manual"].includes(job.applicationMethod) ? {applicationMethod: job.applicationMethod, url: job.url || saved.url} : {}),
       requisition: saved.requisition || job.requisition,
@@ -224,5 +252,5 @@ export function parseBatch(raw, onInvalid) {
 }
 
 export function normalizeProfile(values) {
-  return Object.fromEntries(Object.keys(defaultProfile).map(key => [key, clean(values?.[key])]));
+  return Object.fromEntries(Object.keys(defaultProfile).map(key => [key, clean(values?.[key],key==="answerBank"?4000:250)]));
 }

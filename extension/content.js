@@ -18,10 +18,13 @@
     ["currentTitle", /^(?:current job title|current title|current designation|current position|current role)$/],
     ["joiningDate", /^(?:earliest (?:available )?(?:joining|start) date|available start date|date available to start|when can you start|available to start on|joining date)$/]
   ];
-  const employmentUnits = {currentCtcLpa: "LPA", expectedCtcLpa: "LPA", noticePeriodDays: "days", experienceYears: "years"};
+  const employmentUnits = {javaYears:"years",springYears:"years",currentCtcLpa: "LPA", expectedCtcLpa: "LPA", noticePeriodDays: "days", experienceYears: "years"};
 
   function employmentKey(label) {
     const question = label.replace(/^(?:candidate|applicant) /, "").replace(/^(?:what is (?:your |the )?|your )/, "");
+    const skill = question.match(/^(?:years of (?:professional )?experience (?:with|in) (java|spring boot)|(java|spring boot) experience (?:in )?years)$/);
+    if (skill) return (skill[1] || skill[2])==="java" ? "javaYears" : "springYears";
+    if (question==="preferred work mode" || question==="preferred working arrangement") return "workMode";
     const pay = question.match(/^(?:annual )?(current|expected) (?:annual )?(?:ctc|salary|compensation)(?: in)? (?:inr )?(?:lpa|lakhs? per annum)(?: inr)?$/);
     if (pay) return pay[1] === "current" ? "currentCtcLpa" : "expectedCtcLpa";
     if (/^(?:current |official )?notice period(?: in)? days$/.test(question)) return "noticePeriodDays";
@@ -55,13 +58,25 @@
       copy.querySelector("select")?.remove();
       return copy.textContent;
     });
+    const host=globalThis.location?.hostname || "";
+    const selectors={
+      "job-boards.greenhouse.io":".application--field, .field",
+      "boards.greenhouse.io":".field",
+      "jobs.lever.co":".application-question, .application-field",
+      "jobs.eu.lever.co":".application-question, .application-field",
+      "jobs.ashbyhq.com":".ashby-application-form-field-entry",
+      "jobs.smartrecruiters.com":"[data-test='form-field']"
+    };
+    const wrapper=Object.hasOwn(selectors,host) && field.closest(selectors[host]);
+    const portalLabel=wrapper && wrapper.querySelectorAll("input:not([type=hidden]),select,textarea").length===1
+      ? wrapper.querySelector("label,legend,.application-label,[data-testid=question-title]")?.textContent : "";
     const group = field.closest("[data-automation-id^=formField], .form-group, .jobs-easy-apply-form-element, .fb-dash-form-element, .formField");
     const caption = group?.querySelector("label,legend")?.textContent;
     const automation = field.getAttribute("data-automation-id");
     const workdayName = {legalNameSection_firstName: "given name", legalNameSection_lastName: "family name",
       phoneNumber: "phone", emailAddress: "email", addressSection_city: "city"}[automation];
     const fileGroup = field.type === "file" && field.closest('[data-automation-id*="resume" i], [class*="resume-upload" i], [id*="resume-upload" i]');
-    return [...fieldLabels, ...aria, caption, fileGroup ? "resume" : "", typeof workdayName === "string" ? workdayName : "",
+    return [...fieldLabels, ...aria, portalLabel, caption, fileGroup ? "resume" : "", typeof workdayName === "string" ? workdayName : "",
       field.getAttribute("aria-label"), field.getAttribute("placeholder"),
       automation, field.getAttribute("data-testid"), field.name, field.id]
       .map(value => normalized(value?.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).replace(/^(?:please )?(?:enter |provide )?(?:your )?/, "")
@@ -343,13 +358,52 @@
     return null;
   }
 
-  function fillStep(profile, resume, allowConsent, root = applicationStep()) {
+  // Custom answers are available only on an interactive fill. They never
+  // count as verified answers in the submission and step validation paths.
+  function reviewedAnswers(root,profile) {
+    const entries = (profile.answerBank || "").split(/\r?\n/).map(s=>s.split(" = ").map(v=>v.trim()))
+      .filter(pair=>pair.length===2 && pair[0].length>=6 && pair[1]);
+    if (profile.switchReason) entries.push(["Reason for switching",profile.switchReason],["Reason for job change",profile.switchReason]);
+    const exact=s=>s?.normalize("NFKC").replace(/\s+/g," ").replace(/\s*\*$/,"").trim().toLowerCase();
+    const filled=[];
+    if (!entries.length) return filled;
+    for (const field of inputs(root)) {
+      if (!["text","textarea","number"].includes(field.type) || field.value || field.readOnly || field.disabled || !visible(field) ||
+          field.getAttribute("role")==="combobox" || field.autocomplete==="one-time-code") continue;
+      const names=labels(field);
+      if (keyFor(field,names) || names.some(s=>restricted.test(s) ||
+          /\b(visa|salary|ctc|compensation|pay|authoriz\w*|agreement|certif\w*|terms|privacy|age|date of birth|race|religion|veteran|marital|attest|declare|sensitive)\b/.test(s))) continue;
+      const labelsForField=Array.from(field.labels ?? [],label=>label.textContent).filter(Boolean);
+      if (!labelsForField.length && field.getAttribute("aria-label")) labelsForField.push(field.getAttribute("aria-label"));
+      if (labelsForField.length!==1) continue;
+      const matches=entries.filter(([key])=>exact(key)===exact(labelsForField[0]));
+      if (matches.length!==1) continue;
+      const answer=matches[0][1];
+      // Numeric custom responses are only for explicit years, never salary,
+      // headcounts, generic numeric questions or inferred total experience.
+      if (field.type === "number" && (!/^(?:how many )?years of (?:professional |work )?experience (?:do you have )?(?:with|in) .+/.test(exact(labelsForField[0])) ||
+          !/^\d+(?:\.\d+)?$/.test(answer) || Number(answer)>80 ||
+          names.some(name => /\b(?:months?|weeks?|days?|hours?|minimum|maximum)\b/.test(name)) ||
+          (field.min && Number(answer)<Number(field.min)) || (field.max && Number(answer)>Number(field.max)))) continue;
+      if (field.maxLength>0 && answer.length>field.maxLength) continue;
+      put(field,answer);
+      if (field.value===answer) filled.push("Check saved screening answer");
+    }
+    return filled;
+  }
+
+  function fillStep(profile, resume, allowConsent, root = applicationStep(), interactive = false) {
     const issue = stepIssue(root);
     if (issue) return issue;
     const result = fill(profile, resume, true, root);
     if (result.blocked) return result;
     const consentChecked = consentFor(root, allowConsent);
     const review = new Set(result.review);
+    if (interactive) {
+      const answers=reviewedAnswers(root,profile);
+      result.filled+=answers.length;
+      for (const label of answers) review.add(label);
+    }
     for (const field of inputs(root)) {
       if (field.validity?.valid === false || ((field.required || field.getAttribute("aria-required") === "true") &&
           (field.type === "checkbox" ? !field.checked : !field.value))) review.add(labels(field)[0] || "Required answer");
@@ -402,7 +456,7 @@
 
   function fillStandard(profile, resume, autoSubmit, allowConsent = false) {
     const form = standardForm();
-    if (!form) return {blocked: "No single job application form could be identified. Open the application step in Brave.", code: "standard_form_not_found"};
+    if (!form) return {blocked: "No single job application form could be identified. Open the application step in the browser.", code: "standard_form_not_found"};
     const button = submitButton(form, true, true);
     if (!sameOriginAction(form, button)) {
       return {blocked: "The application form points to a different website.", code: "submit_origin_mismatch"};
@@ -414,7 +468,7 @@
 
     if (autoSubmit) {
       const issue = button ? submissionIssue(profile, button, true, true, allowConsent)
-        : stopped("submit_control_not_unique", "No single application Submit button was found. Review this step in Brave.");
+        : stopped("submit_control_not_unique", "No single application Submit button was found. Review this step in the browser.");
       if (issue) return {...result, consentChecked, submissionIssue: issue};
       return {...result, consentChecked, ...attachResume(uploads, resume)};
     }
@@ -632,7 +686,7 @@
       return stopped("submit_target_changed", "The form opens a separate submission target.");
     }
     if (standard && (button.getAttribute("formmethod") || form.getAttribute("method") || "get").toLowerCase() !== "post") {
-      return stopped("unverified_submission_method", "This form has no verified POST submission. Review it in Brave.");
+      return stopped("unverified_submission_method", "This form has no verified POST submission. Review it in the browser.");
     }
     if (/\b(?:i agree|by (?:clicking|submitting|applying)|terms (?:of|and)|privacy policy|your consent)\b/.test(policyText)) {
       return stopped("declaration_required", "The form includes a declaration or agreement.");

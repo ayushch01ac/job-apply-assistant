@@ -70,3 +70,11 @@ test("malformed output mentioning model errors cannot trigger retries", async ()
   await assert.rejects(search(config, async () => { calls++; return "model unavailable"; }));
   assert.equal(calls, 1);
 });
+
+test("local CLI uses the selected timezone and preserves older schedules",async()=>{
+  const {slot}=await import("./search.mjs");
+  const instant=new Date("2026-06-01T12:31:00Z");
+  assert.equal(slot(validate({...config,timeZone:"UTC"}),instant),"2026-06-01 12:30");
+  assert.equal(validate(config).timeZone,"Asia/Kolkata");
+  assert.throws(()=>validate({...config,timeZone:"Not/AZone"}));
+});

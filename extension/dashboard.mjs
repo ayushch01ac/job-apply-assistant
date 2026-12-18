@@ -1,14 +1,20 @@
+import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
+import {localPreferences,skillSet} from "./matching.mjs";
+import {jobExtras,renderInsights,visibleJobs} from "./insights.mjs";
+import {limits} from "./queue.mjs";
+import {defaultBoards,boardsFrom} from "./boards.mjs";
 import {isProviderChat, modelGuide, sourceHealth, conversationSources, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {bindPause} from "./pause.mjs";
 import {readResumeText} from "./resume-text.mjs";
 import {resumeTerms} from "./resume-discovery.mjs";
-import {normalizeSearchPreferences, searchCriteria, searchPrompt} from "./search.mjs";
+import {metadataPrompt, normalizeSearchPreferences, searchCriteria, searchPrompt} from "./search.mjs";
 import {conversationUrl, webSearchPrompt} from "./web-chat.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {canScheduleJob, syncBlock, queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
 import {feedOrigin, libraryOrigin} from "./feed.mjs";
-import {activityCsv, applicationActivity, lastEvent, methodOf, stages, reviewGroups, reviewText} from "./runs.mjs";
+import {activityView} from "./activity-view.mjs";
+import {activityCsv} from "./runs.mjs";
 
 const find = id => document.getElementById(id);
 const element = (tag, text, className) => {
@@ -19,6 +25,13 @@ const element = (tag, text, className) => {
 };
 let savedSearch = normalizeSearchPreferences();
 let jobs = [];
+let pageSize=30;
+let employer="";
+let terms=[], copies=[], approvedSites=[], activePdf="";
+function visibleRows() {
+  return visibleJobs(jobs,filter,find("job-query").value,find("job-sort").value,find("bookmarks").checked,localPreferences(savedSearch,jobs,employer),terms)
+    .filter(row=>!find("eligible").checked || !row.fit.reasons.length);
+}
 let filter = "Queued";
 let syncEnabled = false;
 let latestSync = {};
@@ -51,7 +64,7 @@ function run(action) {
     finally {
       control.disabled = false;
       if (control === find("finish-setup") || control === find("assistant-prompt")) updateReadiness();
-      find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
+      find("next").disabled = !visibleRows().some(({job}) => ["Queued", "Needs review"].includes(job.status) && job.url);
       if (jobs.length === 0) find("export").disabled = true;
     }
   };
@@ -125,7 +138,7 @@ function attemptInfo(job) {
     line.append(automationBlock || "A source reported a sync error.", " ", settings);
     if (!job.scheduled) return line;
   } else if (job.scheduled) {
-    line.append("Waiting for a successful sync (up to 3 tabs per sync).");
+    line.append("Waiting for sync and opening limits.");
   }
 
   const toggle = element("button", job.scheduled ? "Keep in queue" : "Automate on sync", "queue-action");
@@ -143,11 +156,13 @@ function attemptInfo(job) {
   return line;
 }
 
-function jobRow(job) {
+function jobRow({job,fit}) {
   const row = element("article", "", "job-row");
+  row.dataset.id=job.id;
   const body = element("div");
   body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition, job.source === "board" && "Résumé match"].filter(Boolean).join(" · "), "muted"));
   body.append(listingLink(job));
+  body.append(jobExtras(job,fit,{sync:latestSync,approved:approvedSites,resumeName:activePdf,copies,run,request,show}));
   const info = attemptInfo(job);
   if (info) body.append(info);
   if (job.status !== "Queued" && job.applicationMethod === "manual") body.append(element("p", "Open the form and use the extension after signing in.", "muted"));
@@ -182,7 +197,15 @@ function jobRow(job) {
     }
   }));
   actions.append(status);
-  row.append(body, actions);
+  const select=element("input");
+  select.type="checkbox";
+  select.className="pick";
+  select.value=job.id;
+  select.setAttribute("aria-label","Select "+job.title+" at "+job.company);
+  const bookmark=element("button",job.bookmark?"Unsave":"Save","text-button");
+  bookmark.onclick=run(()=>request("bookmark",{jobId:job.id,enabled:!job.bookmark}));
+  actions.append(bookmark);
+  row.append(select,body, actions);
   return row;
 }
 
@@ -190,106 +213,20 @@ const timeLabel = new Intl.DateTimeFormat("en-IN", {
   dateStyle: "medium", timeStyle: "short"
 });
 
-function attemptRow(attempt, expanded) {
-  const last = lastEvent(attempt);
-  const isAutomatic = last.state === "Confirmed" && methodOf(attempt) === "Automatic";
-  const outcome = isAutomatic ? "Automatically applied" : last.state;
-  const row = element("details", "", "activity-attempt");
-  row.dataset.run = attempt.id;
-  row.open = expanded.has(attempt.id);
-  const header = element("summary");
-  const label = element("span", "", "activity-role");
-  label.append(element("strong", [attempt.mode + " attempt", timeLabel.format(new Date(last.at))].join(" · ")),
-    element("span", stages[last.stage], "muted"));
-  header.append(label, element("span", outcome, isAutomatic ? "activity-result applied-result" : "activity-result"));
-  row.append(header);
-  const events = element("ol", "", "activity-events");
-  for (const event of attempt.events) {
-    const item = element("li");
-    item.append(element("strong", timeLabel.format(new Date(event.at)) + " · " + stages[event.stage]),
-      element("span", event.detail, "event-text"),
-      element("code", event.code));
-    if (event.fields.length) item.append(element("span", "Fields: " + event.fields.join(", "), "event-text muted"));
-    events.append(item);
-  }
-  row.append(events);
-  return row;
-}
-
-function activityRow({job, attempts, status}, expandedJobs, expandedAttempts) {
-  const row = element("details", "", "activity-row");
-  row.dataset.job = job.id;
-  row.open = expandedJobs.has(job.id);
-  const header = element("summary");
-  const label = element("span", "", "activity-role");
-  const count = `${attempts.length} ${attempts.length === 1 ? "attempt" : "attempts"}`;
-  const latest = lastEvent(attempts[0]);
-  label.append(element("strong", [job.company, job.title].join(" · ")),
-    element("span", [job.requisition, count, `Last activity ${timeLabel.format(new Date(latest.at))}`].filter(Boolean).join(" · "), "muted"));
-  const submitted = ["Applied", "Automatically applied"].includes(status);
-  header.append(label, element("span", status, submitted ? "activity-result applied-result" : "activity-result"));
-  row.append(header, listingLink(job), element("p", latest.detail, "activity-detail"));
-  if (latest.fields.length) row.append(element("p", "Fields: " + latest.fields.join(", "), "activity-detail muted"));
-  const list = element("div", "", "activity-attempts");
-  list.append(...attempts.map(attempt => attemptRow(attempt, expandedAttempts)));
-  row.append(list);
-  if (["Queued", "Needs review"].includes(job.status) && job.url) {
-    const resume = element("button", "Open in Brave", "secondary activity-open");
-    resume.type = "button";
-    resume.addEventListener("click", run(() => openJob(job)));
-    row.append(resume);
-  }
-  return row;
-}
-
-function renderReview() {
-  if (!find("run-review").open) return;
-  const groups = reviewGroups(jobs);
-  const scope = find("review-scope");
-  const previous = scope.value || "latest";
-  const options = [new Option("Latest run", "latest"), new Option("All runs", "all")];
-  for (const group of groups) {
-    options.push(new Option(group.label + " · " + timeLabel.format(new Date(group.at)) + " · " + group.entries[0].job.company, group.key));
-  }
-  scope.replaceChildren(...options);
-  scope.value = options.some(option => option.value === previous) ? previous : "latest";
-  const group = groups.find(item => item.key === scope.value) ?? groups[0];
-  const entries = scope.value === "all" ? groups.flatMap(item => item.entries) : group?.entries ?? [];
-  find("review-report").textContent = entries.length ? reviewText(entries) : "No application attempt has been recorded yet.";
-  find("copy-review").disabled = !entries.length;
-}
-
-find("review-scope").addEventListener("change", renderReview);
-find("run-review").addEventListener("toggle", renderReview);
-find("copy-review").addEventListener("click", run(async () => {
-  await navigator.clipboard.writeText(find("review-report").textContent);
-  show("Diagnostic report copied.");
-}));
-
-function renderActivity() {
-  renderReview();
-  const container = find("activity");
-  const expandedJobs = new Set([...container.querySelectorAll("details[data-job][open]")].map(row => row.dataset.job));
-  const expandedAttempts = new Set([...container.querySelectorAll("details[data-run][open]")].map(row => row.dataset.run));
-  const applications = applicationActivity(jobs);
-  const total = `${applications.length} ${applications.length === 1 ? "application" : "applications"} with activity`;
-  const counts = ["Automatically applied", "Needs review", "Failed", "Awaiting confirmation"].flatMap(status => {
-    const count = applications.filter(application => application.status === status).length;
-    return count ? [`${count} ${status.toLowerCase()}`] : [];
-  });
-  find("activity-summary").textContent = [total, ...counts].join(" · ");
-  find("export-activity").disabled = !applications.length;
-  const selection = find("activity-filter").value;
-  const visible = selection === "all" ? applications : applications.filter(application => application.status === selection);
-  container.replaceChildren(...visible.map(application => activityRow(application, expandedJobs, expandedAttempts)));
-  if (!visible.length) container.append(element("p", "No activity in this view.", "empty muted"));
-}
+const renderActivity=activityView({getJobs:()=>jobs,element,find,listingLink,openJob,run,show,timeLabel});
 
 function render() {
+  const draft=new Map();
+  for (const row of find("jobs").querySelectorAll("article[data-id]")) {
+    const details=row.querySelector(".extras details");
+    if (details?.open) draft.set(row.dataset.id,{notes:details.querySelector("textarea").value,
+      time:details.querySelector("input[type=datetime-local]").value});
+  }
+  const visible=visibleRows();
   const counts = Object.fromEntries(statuses.map(status => [status, 0]));
   for (const job of jobs) counts[job.status]++;
   find("summary").textContent = `${counts.Queued} queued · ${counts["Needs review"]} to review · ${counts.Applied} applied · ${counts.Closed} closed`;
-  find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
+  find("next").disabled = !visible.some(({job}) => ["Queued", "Needs review"].includes(job.status) && job.url);
   find("export").disabled = jobs.length === 0;
   renderActivity();
   for (const button of find("filters").querySelectorAll("[data-status]")) {
@@ -297,10 +234,20 @@ function render() {
     button.dataset.count = counts[status] ?? jobs.length;
   }
   const list = find("jobs");
-  const visible = filter === "All" ? jobs : jobs.filter(job => job.status === filter);
-  list.replaceChildren(...visible.map(jobRow));
+  list.replaceChildren(...visible.slice(0,pageSize).map(jobRow));
+  for (const row of list.querySelectorAll("article[data-id]")) {
+    const pending=draft.get(row.dataset.id);
+    if (!pending) continue;
+    const details=row.querySelector(".extras details");
+    details.open=true;
+    details.querySelector("textarea").value=pending.notes;
+    details.querySelector("input[type=datetime-local]").value=pending.time;
+  }
+  find("more").hidden=visible.length<=pageSize;
+  find("select-page").checked=false;
+  renderInsights(jobs,latestSync);
   if (!visible.length) {
-    const message = filter === "Queued" ? "Your queue is empty. Use Add jobs to import a shortlist or enter a listing." : "No applications in this view.";
+    const message = filter === "Queued" && !counts.Queued ? "Your queue is empty. Use Add jobs to import a shortlist or enter a listing." : "No applications in this view.";
     list.append(element("p", message, "empty muted"));
   }
 }
@@ -348,7 +295,20 @@ function renderHealth(sync) {
 }
 
 function setSync(sync = {}) {
+  const refresh=JSON.stringify(latestSync.sites)!==JSON.stringify(sync.sites) || latestSync.queuedAutofill!==sync.queuedAutofill;
   latestSync = sync;
+  if (refresh) render();
+  renderInsights(jobs,sync);
+  if (!find("limits").contains(document.activeElement)) for (const [key,value] of Object.entries(limits(sync))) {
+    const field=find("limits").elements[key];
+    if (key==="notify") field.checked=value;
+    else field.value=value;
+  }
+  find("allowed-sites").replaceChildren(...(sync.sites??[]).map(url=>{
+    const button=element("button","Remove autofill for "+url,"text-button");
+    button.onclick=run(()=>request("allowSite",{url,enabled:false}));
+    return button;
+  }));
   renderBoardState();
   const block = syncBlock(sync);
   if (automationBlock !== block || syncHasError !== Boolean(sync.error)) {
@@ -363,6 +323,7 @@ function setSync(sync = {}) {
   autofillAccess = sync.autofillAccess ?? autofillAccess;
   if (connectedChat !== (sync.chatUrl || "") || connectedFeed !== (sync.libraryFeedId || "")) {
     find("schedule-confirmed").checked = false;
+    find("confirm-update").hidden=true;
   }
   connectedChat = sync.chatUrl || "";
   connectedFeed = sync.libraryFeedId || "";
@@ -411,7 +372,7 @@ const guides = {
   chatgpt: "Paste the setup prompt into your signed-in ChatGPT account with scheduled tasks and Library access. Confirm the schedule there, then paste the returned private feed link below.",
   claude: "In a terminal in the project folder, run npm start. In a second terminal run npm run --silent claude-config. Merge its job-apply-queue entry into Claude Desktop’s Developer settings (mcpServers) and restart Claude. Pair below, then paste the prompt into your signed-in desktop assistant.",
   mcp: "Start npm start in the project folder. Run npm run --silent claude-config in another terminal for the local MCP server command and arguments. Register them in your signed-in assistant, enable queue_jobs, then pair below and paste the prompt there.",
-  local: "Your résumé starts matching on public employer boards at upload, then at 12:30 PM and 6 PM local time while the browser runs. Your existing assistant tasks continue independently."
+  local: "Your résumé starts matching on public employer boards after setup, then at 12:30 PM and 6 PM local time while the browser runs. Your existing assistant tasks continue independently."
 };
 
 function updateReadiness() {
@@ -513,7 +474,7 @@ find("setup-provider").addEventListener("change", run(async () => {
   if (!setupComplete) await request("saveSetup", {provider, complete: false});
 }));
 
-let copiedRevision;
+let copiedRevision, copiedProvider, copiedSource;
 async function copySearch(update) {
   const {resume, searchRevision} = await chrome.storage.local.get(["resume", "searchRevision"]);
   if (!resume && !update) throw new Error("Upload your résumé first.");
@@ -526,7 +487,7 @@ async function copySearch(update) {
   if (!text && !update) throw new Error("Choose a PDF with selectable text.");
   const provider = find("setup-provider").value;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const criteria = searchCriteria(savedSearch);
+  const criteria = provider==="chatgpt" ? searchCriteria(savedSearch).replace("up to twelve","up to six") : searchCriteria(savedSearch);
   let instructions;
   if (conversationSources.includes(provider)) {
     instructions = webSearchPrompt(criteria, timezone, update, recurringSources.includes(provider));
@@ -539,12 +500,14 @@ async function copySearch(update) {
     } else {
       task = "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
     }
-    instructions = [task, criteria, "Use only public listings. Do not send emails or submit applications.",
+    instructions = [task, criteria, metadataPrompt, "Use only public listings. Do not send emails or submit applications.",
       provider !== "chatgpt" && "Call queue_jobs in groups of up to three."].filter(Boolean).join("\n\n");
   }
   const prompt = [instructions, text && "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
   if (update && provider !== "web") {
     copiedRevision = searchRevision;
+    copiedProvider = provider;
+    copiedSource = provider==="chatgpt" ? connectedFeed : connectedChat;
     find("confirm-update").hidden = !searchRevision;
     find("update-fallback").hidden = true;
   }
@@ -581,7 +544,7 @@ find("copy-update").addEventListener("click", run(async () => {
   await copySearch(true);
 }));
 find("confirm-update").addEventListener("click", run(async () => {
-  await request("confirmSearchUpdate", {revision: copiedRevision});
+  await request("confirmSearchUpdate", {revision: copiedRevision,provider:copiedProvider,source:copiedSource});
   find("confirm-update").hidden = true;
 }));
 function openSearchReview() {
@@ -601,12 +564,13 @@ find("manage-bridge").addEventListener("click", () => {
 });
 find("review-search").addEventListener("click", openSearchReview);
 async function renderUpdateStatus() {
-  const {searchRevision, confirmedSearchRevision, discovery} = await chrome.storage.local.get(["searchRevision", "confirmedSearchRevision", "discovery"]);
+  const {searchRevision, sourceRevisions, discovery} = await chrome.storage.local.get(["searchRevision", "sourceRevisions", "discovery"]);
   const provider = find("setup-provider").value;
+  const confirmedSearchRevision=sourceRevisions?.[provider];
   const hosted = recurringSources.includes(provider) || ["claude", "mcp"].includes(provider);
   find("copy-update").hidden = provider === "local";
   find("copy-update").textContent = provider === "web" ? "Copy updated browser-chat search" : "Copy update for existing task";
-  if (!hosted) find("confirm-update").hidden = true;
+  if (!hosted || copiedProvider!==provider) find("confirm-update").hidden = true;
   find("update-status").textContent = hosted && searchRevision ? (confirmedSearchRevision === searchRevision ? "Assistant update confirmed." : "Assistant update pending. Copy the update and paste it into your existing task.") : "";
   find("skill-changes").textContent = discovery?.skillChanges || "";
 }
@@ -622,10 +586,12 @@ find("finish-setup").addEventListener("click", run(async () => {
     source: setup.provider === "chatgpt" ? connectedFeed : connectedChat});
   renderSetup(saved);
   find("manage-connections").open = false;
-  show(wasComplete ? "Connection settings saved." : "Setup complete. Imports check for results every three minutes while enabled. Review them under Applications.");
+  show(wasComplete ? "Connection settings saved." : "Setup complete. Imports check for results every 3–12 minutes while enabled. Review them under Applications.");
 }));
 
 function setEmployers(approved = []) {
+  approvedSites=approved;
+  render();
   find("employer-count").textContent = approved.length
     ? `Automatic submission approved for ${approved.map(item => item.company).join(", ")}.`
     : "Approve an employer from its queued application using the extension button.";
@@ -687,12 +653,72 @@ find("import-only").addEventListener("change", run(async () => {
   }
 }));
 
+const rolePicker = find("suggested-role");
+for (const guide of roleGuides) rolePicker.add(new Option(guide.titles[0], guide.titles[0]));
+
+function previewRole() {
+  find("suggested-skills").textContent = roleGuides[rolePicker.selectedIndex].skills.join(", ");
+}
+rolePicker.addEventListener("change", previewRole);
+
+function refreshSuggestions() {
+  const guides = matchingGuides(savedSearch.role, new Set(terms));
+  if (!find("role-guide").open) {
+    rolePicker.selectedIndex = guides.length ? roleGuides.indexOf(guides[0]) : 0;
+    previewRole();
+  }
+  const options = find("question-examples");
+  const topics = [...new Set([...guides, ...roleGuides].flatMap(guide => guide.topics))];
+  options.replaceChildren(...topics.map(topic => new Option("", "Years of experience in " + topic)));
+  const fields = find("profile").elements;
+  find("java-answers").open = Boolean(fields.javaYears.value || fields.springYears.value ||
+    /\b(?:java|spring boot)\b/i.test(savedSearch.role + " " + savedSearch.skills) ||
+    terms.includes("java") || terms.includes("spring boot"));
+}
+
+find("append-role").addEventListener("click", run(() => {
+  const guide = roleGuides[rolePicker.selectedIndex];
+  const fields = find("search-preferences").elements;
+  const role = appendTerms(fields.role.value, [guide.titles[0]]);
+  const skills = appendTerms(fields.skills.value, guide.skills);
+  fields.role.value = role;
+  fields.skills.value = skills;
+  fields.role.focus();
+  show("Review the suggested role and skills before saving.");
+}));
+
+find("append-answer").addEventListener("click", run(() => {
+  const bank = find("profile").elements.answerBank;
+  bank.value = addAnswer(bank.value, find("question-label").value, find("question-value").value);
+  find("question-label").value = "";
+  find("question-value").value = "";
+  bank.focus();
+  show("Review the answer, then save your profile.");
+}));
+
+function showProfileTargets(profile) {
+  find("use-profile-targets").hidden = !(profile.expectedCtcLpa && profile.joiningDate);
+}
+
+find("use-profile-targets").addEventListener("click", run(async () => {
+  const {profile} = await request("state");
+  const fields = find("search-preferences").elements;
+  const date = new Date(profile.joiningDate + "T00:00:00Z");
+  if (!/^\d+(?:\.\d+)?$/.test(profile.expectedCtcLpa) || !Number.isFinite(date.getTime()) ||
+      date.toISOString().slice(0, 10) !== profile.joiningDate) throw Error("Check your saved CTC and joining date.");
+  fields.compensation.value = "₹" + profile.expectedCtcLpa + " LPA+ annual CTC";
+  fields.joining.value = date.toLocaleDateString("en-GB", {day:"numeric", month:"long", year:"numeric", timeZone:"UTC"});
+  show("Only your search draft changed. Review the pay target and date before saving.");
+}));
+
 function setSearch(values) {
   savedSearch = normalizeSearchPreferences(values);
+  refreshSuggestions();
+  render();
   if (!find("guided-search").hidden) find("once-prompt").value = webSearchPrompt(searchCriteria(savedSearch));
   const fields = find("search-preferences").elements;
   for (const [key, value] of Object.entries(savedSearch)) {
-    if (key === "includeUnlisted") fields[key].checked = value;
+    if (["includeUnlisted","excludeCurrent"].includes(key)) fields[key].checked = value;
     else fields[key].value = value;
   }
 }
@@ -700,6 +726,10 @@ function setSearch(values) {
 async function saveSearchForm() {
   const form = find("search-preferences");
   const values = {...Object.fromEntries(new FormData(form)), includeUnlisted: form.elements.includeUnlisted.checked};
+  values.excludeCurrent=form.elements.excludeCurrent.checked;
+  const weights=values.weights.split(",").map(s=>s.trim()?Number(s):NaN);
+  if (weights.length!==6 || weights.some(n=>!Number.isInteger(n)||n<0) || weights.reduce((a,b)=>a+b,0)!==100)
+    throw Error("Use six non-negative whole numbers adding up to 100 for match weights.");
   if (Boolean(values.relocation.trim()) !== Boolean(values.relocationMin)) throw new Error("Enter both relocation cities and their minimum budget.");
   if (JSON.stringify(normalizeSearchPreferences(values)) !== JSON.stringify(savedSearch)) await request("saveSearchPreferences", {values});
   setSearch(values);
@@ -790,8 +820,20 @@ find("auto-attach").addEventListener("click", run(async () => {
 }));
 
 function setProfile(profile) {
+  employer=profile.employer ?? "";
   for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
+  refreshSuggestions();
+  showProfileTargets(profile);
 }
+
+find("board-defaults").onclick = () => { find("board-config").value=defaultBoards; };
+find("boards").addEventListener("submit",run(async()=>{
+  const value = find("board-config").value;
+  const origins = [...new Set(boardsFrom(value).map(board=>board.origin+"/*"))];
+  if (!await chrome.permissions.request({origins})) throw Error("Grant access to the selected board APIs first.");
+  await request("saveBoards",{value});
+  show("Board list saved. Active board searches will check the new list.");
+}));
 
 function renderBoardState() {
   find("board-state").textContent = boardSearchEnabled
@@ -800,6 +842,9 @@ function renderBoardState() {
 }
 
 function setDiscovery(discovery) {
+  terms=discovery?.terms ?? [];
+  refreshSuggestions();
+  render();
   boardSearchEnabled = Boolean(discovery?.enabled);
   find("board-status").textContent = discovery?.status || "Upload a readable PDF under Autofill profile.";
   find("board-toggle").hidden = !discovery?.terms?.length;
@@ -814,6 +859,8 @@ find("board-toggle").addEventListener("click", run(() => request("toggleDiscover
 find("toggle-discovery").addEventListener("click", run(() => request("toggleDiscovery")));
 
 function setResume(name) {
+  activePdf=name;
+  render();
   find("resume-upload-label").textContent = name ? "Replace résumé PDF" : "Upload résumé PDF";
   find("resume-label").textContent = name || "No PDF saved.";
   find("remove-resume").hidden = !name;
@@ -830,13 +877,75 @@ find("filters").addEventListener("click", event => {
   const button = event.target.closest("button[data-status]");
   if (!button) return;
   filter = button.dataset.status;
+  pageSize=30;
+  find("stage-filter").value="";
   for (const choice of find("filters").querySelectorAll("button")) {
     choice.setAttribute("aria-pressed", String(choice === button));
   }
   render();
 });
 
-find("next").addEventListener("click", run(() => openJob(jobs.find(job => ["Queued", "Needs review"].includes(job.status) && job.url))));
+for (const stage of statuses.slice(3,-2)) find("stage-filter").append(new Option(stage,stage));
+find("stage-filter").onchange=event=>{
+  filter=event.target.value || "All";
+  pageSize=30;
+  for (const choice of find("filters").querySelectorAll("[data-status]")) choice.setAttribute("aria-pressed", String(choice.dataset.status===filter));
+  render();
+};
+for (const id of ["job-query","bookmarks","job-sort","eligible"]) find(id).oninput=()=>{pageSize=30;render();};
+find("more").onclick=()=>{pageSize+=30;render();};
+find("select-page").onchange=event=>{
+  for (const box of document.querySelectorAll(".pick")) box.checked=event.target.checked;
+};
+for (const [id,action] of [["shortlist","save"],["skip-many","Skipped"],["close-many","Closed"]]) {
+  find(id).onclick=run(async()=>{
+    const ids=Array.from(document.querySelectorAll(".pick:checked"),box=>box.value);
+    if (!ids.length) throw Error("Select one or more applications first.");
+    if (action!=="save" && !confirm("Mark eligible queued and review jobs as "+action+"?")) return;
+    const result=await request("bulk",{ids,action});
+    show(result.changed+" jobs updated.");
+  });
+}
+find("limits").onsubmit=run(async event=>{
+  const values=Object.fromEntries(new FormData(event.target));
+  if (!!values.startTime!==!!values.endTime || values.startTime && values.startTime===values.endTime) throw Error("Choose two different times or leave both blank.");
+  values.notify=!!values.notify;
+  if (values.notify && !await chrome.permissions.request({permissions:["notifications"]})) throw Error("Allow notifications or turn off alerts.");
+  await request("limits",{values});
+  show("Automatic opening limits and alerts saved.");
+});
+async function refreshCopies(){
+  copies=(await request("copies")).map(copy=>({...copy,skills:skillSet(copy.terms)}));
+  find("copies").replaceChildren(...copies.map(copy=>{
+    const row=element("div",null,"data-line");
+    const use=element("button","Use PDF","secondary");
+    const remove=element("button","Delete copy","text-button");
+    use.onclick=run(async()=>{
+      if (!confirm("Replace the active PDF with "+copy.label+"? Save a copy of your current PDF first if needed.")) return;
+      await request("useCopy",{id:copy.id});
+      openSearchReview();
+    });
+    remove.onclick=run(async()=>{
+      if (confirm("Delete the saved copy "+copy.label+"?")) await request("deleteCopy",{id:copy.id});
+    });
+    row.append(element("strong",copy.label+" · "+copy.name),use,remove);
+    return row;
+  }));
+  render();
+}
+find("save-copy").onsubmit=run(async()=>{
+  await request("saveCopy",{label:find("copy-name").value});
+  find("copy-name").value="";
+  show("Saved a résumé version.");
+});
+let lastOpened;
+find("next").addEventListener("click", run(async () => {
+  const queue = visibleRows().map(row=>row.job).filter(job => ["Queued", "Needs review"].includes(job.status) && job.url);
+  if (!queue.length) return;
+  const next = queue[(queue.findIndex(job => job.id === lastOpened) + 1) % queue.length];
+  await openJob(next);
+  lastOpened = next.id;
+}));
 find("import").addEventListener("submit", run(async event => {
   await importBatch(find("batch").value);
   event.target.reset();
@@ -904,11 +1013,12 @@ find("restore-backup").addEventListener("click", run(async () => {
 find("activity-filter").addEventListener("change", renderActivity);
 find("export-activity").addEventListener("click", () => downloadFile(activityCsv(jobs), "text/csv;charset=utf-8", "job-apply-activity.csv"));
 find("export").addEventListener("click", () => downloadFile(
-  JSON.stringify({version: 2, jobs}, null, 2), "application/json", "job-apply-tracker.json"
+  JSON.stringify({version: 2, jobs: jobs.map(({notes,resumeUsed,...row})=>row)}, null, 2), "application/json", "job-apply-tracker.json"
 ));
 
 try {
   const {jobs: initial, profile, resumeName, sync, approvedEmployers, searchPreferences, setup} = await request("state");
+  find("board-config").value = (await chrome.storage.local.get("boards")).boards ?? defaultBoards;
   setDiscovery((await chrome.storage.local.get("discovery")).discovery);
   setSearch(searchPreferences);
   setJobs(initial);
@@ -917,9 +1027,10 @@ try {
   setSync(sync);
   renderSetup(setup);
   setEmployers(approvedEmployers);
+  await refreshCopies();
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
-    if (changes.searchRevision || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
+    if (changes.searchRevision || changes.sourceRevisions || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
     if (changes.setup?.newValue) renderSetup(changes.setup.newValue);
     if (changes.resume || changes.searchRevision) {
       find("schedule-confirmed").checked = false;
@@ -928,6 +1039,9 @@ try {
     if (changes.resume) setResume(changes.resume.newValue?.name);
     if (changes.discovery) setDiscovery(changes.discovery.newValue);
     if (changes.searchPreferences) setSearch(changes.searchPreferences.newValue);
+    if (changes.copiesRevision) refreshCopies().catch(error=>show(error.message,true));
+    if (changes.profile) { showProfileTargets(changes.profile.newValue ?? {}); employer=changes.profile.newValue?.employer ?? ""; render(); }
+    if (changes.jobsRevision) request("jobs").then(setJobs).catch(error=>show(error.message,true));
     if (changes.jobs) setJobs(changes.jobs.newValue ?? []);
     if (changes.sync) setSync(changes.sync.newValue);
     if (changes.approvedEmployers) setEmployers(changes.approvedEmployers.newValue);

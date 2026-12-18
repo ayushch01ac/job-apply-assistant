@@ -125,6 +125,11 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(await status(), "Applied");
 
   await assert.rejects(send({type: "setSync", enabled: true}), /Connect a scheduled feed, web conversation or local bridge/);
+  await assert.rejects(send({type: "syncFeed"}), /Finish setup/);
+  const pasted = await send({type:"importJobs", batch:JSON.stringify([{...job,requisition:"plain",url:"https://example.org/plain",scheduled:true}])});
+  assert.equal(pasted.jobs.at(-1).scheduled,false);
+  await send({type:"jobStatus",jobId:pasted.jobs.at(-1).id,status:"Skipped"});
+  await chrome.storage.local.set({setup:{provider:"chatgpt-web", complete:true}});
   const paired = await send({type: "pairBridge", token});
   assert.equal(paired.sync.paired, true);
   assert.doesNotMatch(JSON.stringify(paired), new RegExp(token));
@@ -303,6 +308,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   const {searchPreferences} = await send({type: "state"});
   assert.equal(searchPreferences.role, "Backend");
   assert.equal(searchPreferences.includeUnlisted, false);
+  await chrome.storage.local.remove("setup");
   assert.equal((await send({type: "state"})).setup.complete, false);
   for (const provider of ["local", "web", "mcp", "claude"]) {
     await assert.rejects(send({type: "saveSetup", provider, complete: true, scheduleConfirmed: true}), /recurring ChatGPT/);
@@ -317,6 +323,11 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.deepEqual(await send({type: "setPause", paused: true}), {paused: true});
   await assert.rejects(send({type: "syncFeed"}), /Resume extension searches/);
   assert.equal((await send({type: "state"})).sync.libraryFeedId, libraryId);
+  const revision=(await chrome.storage.local.get("searchRevision")).searchRevision;
+  const confirm={type:"confirmSearchUpdate",provider:"chatgpt",revision};
+  await assert.rejects(send({...confirm,source:"wrong"}),/destination changed/);
+  await send({...confirm,source:libraryId});
+  assert.equal((await chrome.storage.local.get("sourceRevisions")).sourceRevisions.chatgpt,revision);
   assert.equal((await send({type: "state"})).sync.paired, true);
   await send({type: "setPause", paused: false});
   assert.equal((await send({type: "syncFeed"})).added, 0);
@@ -506,4 +517,31 @@ test("a queued role becomes applied only after matching evidence from the correc
   await send({type: "setImportOnly", enabled: false});
   onUpdated(tabs.size, {status: "complete"}, tabs.get(tabs.size));
   assert.equal(lastEvent((await get("2")).runs[0]).code, "automation_paused");
+
+  // Local-only features must not grant approval or submit applications.
+  const beforeActions=standardSubmits.length;
+  const batch=JSON.stringify([{company:"Synthetic",title:"Analyst",url:"https://example.org/notes"}]);
+  const record=(await send({type:"importJobs",batch})).jobs.at(-1);
+  const jobId=record.id;
+  await send({type:"details",jobId,notes:"Fixture meeting",remindAt:Date.now()+10000});
+  await send({type:"bookmark",jobId,enabled:true});
+  await send({type:"jobStatus",jobId,status:"Applied"});
+  const stamp=(await send({type:"jobs"})).at(-1).appliedDate;
+  for (const value of ["Interview","Offer","Accepted"]) await send({type:"jobStatus",jobId,status:value});
+  const saved=(await send({type:"jobs"})).at(-1);
+  assert.equal(saved.appliedDate,stamp);
+  assert.ok(saved.milestones.includes("Interview"));
+  assert.equal(saved.bookmark,true);
+  assert.equal(saved.notes,"Fixture meeting");
+  assert.equal((await send({type:"bulk",action:"Skipped",ids:[jobId]})).changed,0);
+  await send({type:"saveCopy",label:"Fixture copy"});
+  const [copy]=await send({type:"copies"});
+  assert.equal(copy.label,"Fixture copy");
+  assert.equal(copy.resume,undefined);
+  await send({type:"useCopy",id:copy.id});
+  await send({type:"deleteCopy",id:copy.id});
+  assert.deepEqual(await send({type:"copies"}),[]);
+  await send({type:"limits",values:{tabLimit:1,dailyLimit:4}});
+  assert.equal((await send({type:"state"})).sync.dailyLimit,4);
+  assert.equal(standardSubmits.length,beforeActions);
 });

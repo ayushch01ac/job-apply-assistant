@@ -1,7 +1,8 @@
+import {normalizeSearchPreferences} from "./search.mjs";
 import {mergeJobs, normalizeProfile} from "./model.mjs";
 
 const format = "job-apply-assistant/backup-v1";
-export const maxBackupSize = 15_000_000;
+export const maxBackupSize = 45_000_000;
 const encoder = new TextEncoder();
 
 function base64(bytes) {
@@ -25,11 +26,11 @@ async function backupKey(passphrase, salt) {
     {name: "AES-GCM", length: 256}, false, ["encrypt", "decrypt"]);
 }
 
-export async function encryptBackup({jobs, profile, resume}, passphrase) {
+export async function encryptBackup({jobs, profile, resume, searchPreferences, copies}, passphrase) {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const key = await backupKey(passphrase, salt);
-  const plaintext = encoder.encode(JSON.stringify({jobs, profile: normalizeProfile(profile), resume: resume ?? null}));
+  const plaintext = encoder.encode(JSON.stringify({jobs, searchPreferences, copies, profile: normalizeProfile(profile), resume: resume ?? null}));
   const encrypted = await crypto.subtle.encrypt({name: "AES-GCM", iv}, key, plaintext);
   return JSON.stringify({format, salt: base64(salt), iv: base64(iv), ciphertext: base64(new Uint8Array(encrypted))});
 }
@@ -72,5 +73,14 @@ export function restoreBackup(current, snapshot) {
       if (value) profile[field] = value;
     }
   }
-  return {values: {jobs, profile, ...(resume && !current.resume ? {resume} : {})}, added, duplicates};
+  const search = snapshot.searchPreferences && !current.searchPreferences
+    ? {searchPreferences: normalizeSearchPreferences(snapshot.searchPreferences), searchRevision: crypto.randomUUID()} : {};
+  const variants = [...(current.copies ?? [])];
+  if (Array.isArray(snapshot.copies)) for (const row of snapshot.copies.slice(0,4)) {
+    if (typeof row?.label !== "string" || variants.some(saved=>saved.label===row.label)) continue;
+    if (variants.length>=4) throw Error("Restoring would exceed four saved copies. Review your existing PDFs first.");
+    variants.push({id:crypto.randomUUID(),label:row.label.slice(0,60),resume:validateResume(row.resume),
+      terms:Array.isArray(row.terms) ? row.terms.filter(s=>typeof s==="string").slice(0,6000) : []});
+  }
+  return {values: {jobs, profile, ...search, ...(variants.length ? {copies:variants}:{}), ...(resume && !current.resume ? {resume} : {})}, added, duplicates};
 }

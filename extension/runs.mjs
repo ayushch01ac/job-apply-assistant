@@ -1,5 +1,5 @@
 export const stages = {
-  open: "Open in Brave",
+  open: "Open in browser",
   authorization: "Employer approval",
   form: "Load form",
   autofill: "Fill answers",

@@ -3,7 +3,8 @@ import {searchCriteria} from "./search.mjs";
 
 const panel = document.querySelector("#daily-search");
 const form=panel.querySelector("form");
-const {provider,model,backups,effort,times,brief,enabled}=form.elements;
+const {provider,model,backups,effort,times,brief,enabled,timeZone}=form.elements;
+timeZone.value = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const status=panel.querySelector('[role="status"]');
 const presets={codex:["gpt-6.2-astra","auto"],claude:["opus","sonnet","haiku","auto"]};
 const fallbacks=()=>backups.value.split(",").map(s=>s.trim()).filter(Boolean);
@@ -43,7 +44,7 @@ async function sync(save=false, summaryOnly=false) {
       method:save?"POST":"GET",headers:{Authorization:"Bearer "+pairingToken,"Content-Type":"application/json"},
       signal:AbortSignal.timeout(5000),redirect:"error",
       body:save?JSON.stringify({provider:provider.value,model:model.value.trim(),backups:fallbacks(),effort:effort.value,
-        times:times.value.split(",").map(s=>s.trim()),brief:brief.value,enabled:enabled.checked}):undefined
+        timeZone:timeZone.value.trim(),times:times.value.split(",").map(s=>s.trim()),brief:brief.value,enabled:enabled.checked}):undefined
     });
     const data=await response.json();
     if (!response.ok) throw Error(data.error || "Update and restart the bridge.");
@@ -52,6 +53,7 @@ async function sync(save=false, summaryOnly=false) {
     if (data.config) {
       for (const field of [provider,model,effort,brief]) field.value=data.config[field.name];
       backups.value=(data.config.backups||[]).join(", ");
+      timeZone.value=data.config.timeZone ?? "Asia/Kolkata";
       times.value=data.config.times.join(", ");
       enabled.checked=data.config.enabled;
       describe();

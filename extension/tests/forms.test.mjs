@@ -284,3 +284,36 @@ test("recognizes Workday automation IDs, LinkedIn labels and mobile fields witho
   assert.equal(result.filled, 4);
   assert.deepEqual(fields.map(field => field.value), ["Taylor", "Example", "9876543210", "Demo", ""]);
 });
+
+test("custom answers require an explicit interactive fill and exact unambiguous questions",()=>{
+  const fields=["Years of experience in Java","What inspires you?","What inspires you most?","Citizenship details","Expected CTC","Reason for switching"].map(label=>new Input(label));
+  const root={getAttribute:()=>null,querySelectorAll:selector=>selector==="input, textarea, select"?fields:[]};
+  const profile={...fixtureProfile,javaYears:"2",switchReason:"Example reason",answerBank:"What inspires you? = Example answer\nCitizenship details = hidden\nExpected CTC = hidden"};
+  const {fillStep}=forms(fields);
+  fillStep(profile,null,false,root);
+  assert.deepEqual(fields.map(f=>f.value),["2","","","","",""]);
+  fillStep(profile,null,false,root,true);
+  assert.deepEqual(fields.map(f=>f.value),["2","Example answer","","","","Example reason"]);
+  fields[1].value="";
+  fillStep({...profile,answerBank:profile.answerBank+"\nWhat inspires you? = Another answer"},null,false,root,true);
+  assert.equal(fields[1].value,"");
+});
+
+test("role-specific years use exact interactive answers only and leave ambiguous or protected fields alone", () => {
+  const labels = ["Years of experience in product management", "How many years of experience do you have in recruitment?",
+    "Years of experience in payroll", "Years of experience in HR business partnering", "Years of experience in recruitment (months)",
+    "Years of experience in sourcing", "Team size", "Years of experience in salary planning", "Years of experience in Java",
+    "Years of experience in Spring Boot", "Years of experience in user research"];
+  const fields = labels.map(label => new Input(label, {type:"number"}));
+  fields[5].savedValue="6";
+  fields[10].max="1";
+  const root={getAttribute:()=>null,querySelectorAll:selector=>selector==="input, textarea, select"?fields:[]};
+  const profile = {...fixtureProfile,javaYears:"4",springYears:"1",experienceYears:"8",
+    answerBank:labels.map(label=>label+" = 2").join("\n")};
+  const {fillStep} = forms(fields);
+  fillStep(profile,null,false,root);
+  assert.deepEqual(fields.map(f=>f.value),["","","","","","6","","","4","1",""]);
+  const result=fillStep(profile,null,false,root,true);
+  assert.deepEqual(fields.map(f=>f.value),["2","2","2","2","","6","","","4","1",""]);
+  assert.ok(result.review.includes("Check saved screening answer"));
+});

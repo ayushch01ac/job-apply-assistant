@@ -6,6 +6,18 @@ Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave,
 
 [First install](#first-install) · [Daily search options](#daily-search-options) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
 
+## Upgrading to 1.5.0
+
+Version 1.5 adds optional role suggestions and an exact-question editor. Existing profiles, screening answers, résumé files and employer approvals need no conversion. To keep your current search, leave the suggestions alone.
+
+### Upgrading from before 1.4
+
+Export an encrypted backup before reloading the extension in the same folder. Existing jobs and activity migrate to IndexedDB automatically. The worker removes the old job array after the database transaction commits. Older versions cannot read the migrated database. Saved sources and completed setup stay in place.
+
+Your existing scheduled search still works. To request structured pay, skill and experience data, go to **Job sources → Edit search preferences → Copy update for existing task**. Review the text, paste it into your existing task and confirm the update there. Avoid creating a second schedule. The extension cannot edit the hosted task directly.
+
+No new AI service is required. Local matching, reminders, form handling, analytics and PDF selection make no model calls. Optional writing prompts copy public listing details for manual use. Longer scheduled replies may count against existing plan limits. Local CLI scheduling is optional and can consume separate credits.
+
 ## First install
 
 ### 1. Load the extension
@@ -17,7 +29,7 @@ Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave,
 ### 2. Set up your search
 
 1. Upload your PDF in the tracker that opens. To reopen it, click the extension icon → **Finish setup**.
-2. Optionally expand **Customize your search** to set roles, experience, skills, locations and pay.
+2. Optionally expand **Customize your search** to set roles, experience, skills, locations and pay. Type any title or choose **Explore role and skill suggestions**. Review the draft before copying the setup prompt.
 3. Select one search method and click **Copy setup prompt with résumé text**. Review the extracted text before sharing it. The PDF stays in your browser.
 
 **Already have a recurring search?** Reuse the existing task and results destination to avoid duplicates.
@@ -43,7 +55,7 @@ Choose **ChatGPT · scheduled Library feed** if your task can keep updating the 
 ### 3. Connect results and finish
 
 1. In **Scheduled**, verify the next run. The prompt requests **12:30 PM and 6 PM daily** in the displayed time zone. Create one task per time if needed.
-2. Return to the tracker. Select **Import only** if you want to review jobs before tabs open.
+2. Return to the tracker. **Import only** is on by default for new installs. Leave it checked to review jobs before tabs open.
 3. Paste the results URL → **Connect conversation**. Keep that tab open in the same browser profile. For Library, use the link or file ID → **Connect scheduled feed**.
 4. Grant site access, check **I checked Scheduled…** and click **Finish setup**.
 
@@ -56,12 +68,21 @@ Open **Job sources** to manage these independently. You can keep your existing s
 | Option | Where it runs | Model choice |
 | --- | --- | --- |
 | **Browser account** (recommended) | ChatGPT or Claude runs your recurring task. The extension checks its results in your signed-in browser profile. | Check the task in **Scheduled**. Choose an eligible model there if available. Claude also offers **New task → Set up manually → Model**. |
-| **Browser employer boards** | The extension matches your résumé against six public boards while your browser is running. Pause or resume it separately. | Uses local keyword matching without AI. |
+| **Browser employer boards** | The extension matches your résumé against the employer boards you select while your browser is running. Pause or resume it separately. | Uses local keyword matching without AI. |
 | **Local CLI · Advanced** | Optional scheduling on your computer through the paired bridge. | Preferred model, reasoning effort and fallback order apply only to CLI runs. |
 
-**Search now** prepares a one-time prompt from your saved preferences. Copy it into a chat with your résumé or skills summary, choose a model there and send it. The prompt does not include the PDF or extracted résumé text. **Sync now** checks existing results. For an unconnected chat, paste the JSON into **Add jobs**.
+**Prepare one-time search** prepares a one-time prompt from your saved preferences. Copy it into a chat with your résumé or skills summary, choose a model there and send it. The prompt does not include the PDF or extracted résumé text. **Sync now** checks existing results. For an unconnected chat, paste the JSON into **Add jobs**.
 
 **Avoid duplicate searches.** A browser login does not start a task or sign in a CLI. The extension cannot inspect or enforce the hosted model or verify the schedule. Check the provider before enabling a second schedule. Disconnecting an import source does not stop either schedule.
+
+## Searching across professions
+
+The browser uses the active résumé and your own preferences. **Job sources → Edit search preferences** accepts comma-separated titles for any profession. With no title set, the browser matches résumé terms. To focus on a career change, enter the target title explicitly.
+
+- **Explore role and skill suggestions** offers product management, HR management, HR business partnering, talent acquisition, data analysis, product design, digital marketing and customer success. Select a role and add it to the draft. Edit or remove skills that do not apply before saving. Suggestions never count as evidence of a skill.
+- Recognized titles include alternatives such as HRBP and Human Resources Business Partner. Local board matching uses title variants for these groups. A search exclusively targeting these groups skips titles outside them. A free-text search keeps broader keyword matching. Backend searches retain their specialist filters.
+- **Use saved expected CTC and joining date** appears when both are in the saved profile. It changes only the search draft. The separate relocation minimum stays in place. Save, then update the existing hosted task if needed.
+- **Autofill profile → Screening answers → Add a screening question** offers examples and accepts your own exact label. Add the verified answer, review the list and save the profile. Interactive fills can use text and explicitly labelled numeric years of experience. Ambiguous requests need your review. Expand **Java and Spring Boot** for the original dedicated fields. They open automatically for relevant profiles.
 
 ## Why is a job queued?
 
@@ -70,11 +91,24 @@ In **Applications**, each queued role shows **No attempt recorded** or a clickab
 | What you see | What to do |
 | --- | --- |
 | Outside automatic sync | Local résumé matches and ordinary pasted jobs wait for review. Choose **Automate on sync** for a role you want. **Keep in queue** cancels it before it opens. |
-| Waiting for a successful sync | Use **Job sources → Sync now**. Each successful sync opens up to three eligible roles in queue order. Check **Needs review** and **Activity** afterwards. |
+| Waiting for a successful sync | Use **Job sources → Sync now**. Each successful sync opens up to your configured limit of eligible roles in match order. Check **Needs review** and **Activity** afterwards. |
 | A source reported a sync error | Check the last sync message in **Job sources**. Reopen the connected conversation or reconnect the source, then use **Sync now**. |
 | Imports off, paused or Import only | Resume searches, enable imports or clear **Import only** in **Job sources** as appropriate. This affects all eligible jobs. |
 | Already opened or restored | Use **Open** to continue from the toolbar. Using **Open** takes it out of automatic sync. **Visit listing** just opens the saved URL. |
 | Apply manually or View invitation | Open the form yourself and sign in if needed, or follow the email invitation. These jobs never start automatically. |
+
+## Find the best matches
+
+- **Job sources → Job-search preferences** supports preferred and excluded companies, current-employer exclusion, a cooldown after a recorded rejection, and location priorities. Enter experience as `3 years` or `2–4 years` and target pay as `20+ LPA`. A range uses its upper experience bound or lower salary target. A disclosed salary range must reach the target. Unlisted pay is optional. Relocation requires a qualifying range or a dated, linked estimate when unlisted pay is allowed. Verify the source yourself before relying on an estimate.
+- **Applications → Within filters** hides roles outside your criteria. Board discovery skips them, while imported roles stay available for review and cannot open automatically. Known closing dates block expired matches. Missing dates do not prove a listing is open.
+- **Details & follow-up** explains the score. The weights default to 35 for résumé skills, 20 for title, 15 each for experience and pay, 10 for location and 5 for freshness. Change them in preferences, keeping the total at 100. Scores use available data only. A 100 with limited data may reflect a title alone. Location tier and preferred employer take priority over score.
+- **Job sources → Browser employer boards → Choose employer boards** accepts one line per employer. Use a provider, public board ID and label separated by spaces. The six original Greenhouse boards are the defaults. Add `lever`, `ashby` or `smartrecruiters` with the board ID from the employer’s careers page. Save and grant the selected API origins. Only public listings are read. The extension omits browser credentials and sends no résumé, skills or profile. SmartRecruiters reads the first 100 results. Inaccessible boards count as unavailable.
+- **Applications** supports search, sort, saved roles and bulk actions. Archive moves eligible roles to Closed. Bulk skip and archive leave completed, active and uncertain applications alone. Open next cycles through filtered queue and review results.
+- **Autofill profile → Saved résumé versions** lets you save up to four named copies in addition to the active PDF. Save your current version before replacing it. A job can suggest a better skill match. Switching is always your choice and changes the profile used for future approvals. The tracker shows the last attached filename when available.
+- **Screening answers** accepts entries such as `What motivates you? = Your own answer`. Custom free text and switching reasons require a user-started fill and exact question labels. They cannot authorize an automated submission. Review them on the form.
+- **Permissions** controls 1–3 tabs per sync, optional local hours including overnight windows, a daily cap on automatic attempts, and optional desktop alerts. The cap counts scheduled openings even if an application stops before submission. A zero cap means unlimited. Manual actions remain available. Notifications cover failed runs, due reminders and matches scoring at least 80 on at least 50 available points.
+- **Overview** shows current activity and reminders. Save a local date, time and private notes in a job’s details. Use the status menu for recruiter contact, assessments, interviews, offers, acceptance and rejection. **Analytics** uses applied dates and recorded milestones. Mark Applied when you submit manually.
+- **Optional writing help** prepares interview, recruiter, screening, résumé and cover letter prompts. The button only copies text. It excludes saved answers, notes and PDFs.
 
 ## Review an application
 
@@ -83,7 +117,7 @@ Save your résumé and answers under **Autofill profile**. Optional answers incl
 | Goal | What to choose |
 | --- | --- |
 | Fill a form yourself | Click **Open** on the role, then the extension icon → **Fill saved answers** or **Fill and attach saved PDF**. |
-| Prepare forms automatically | In **Permissions**, enable queued autofill. Automatic PDF attachment and data-processing consent have separate controls. Some sites upload files immediately. |
+| Prepare forms automatically | Allow autofill for a queued listing’s site in its details, or use the optional global switch under **Permissions**. Automatic PDF attachment and data-processing consent have separate controls. Some sites upload files immediately. |
 | Authorize a supported submission | In the extension popup, choose **Review submission approval**. Check the role before clicking **Authorize and run**. You can remember the employer for that exact site, profile and résumé. Changes require new approval. Revoke with **Clear employer approvals**. |
 | Continue through several steps | Choose **Fill, continue & submit…** and confirm the employer, role and optional PDF. Each role needs its own approval. |
 
@@ -124,8 +158,8 @@ Under **Job sources → Manage connections** you can also select **Signed-in bro
 
 ## What runs after setup?
 
-- **Résumé search** runs after upload, then at **12:30 PM and 6:00 PM in your computer’s local time** while the browser is running. It matches English résumé terms against job titles at Cloudflare, Elastic, GitLab, MongoDB, Razorpay, and Stripe, adding up to twelve new listings per run. Saved location preferences set the order. Java backend searches also rank descriptions for JVM stack matches and filter unrelated titles. Include wording such as `target 4+ years` in the experience field to exclude higher stated minimums.
-- **Assistant imports** check enabled sources about every three minutes while the browser is running. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
+- **Résumé search** runs after setup, after replacing the PDF and at **12:30 PM and 6 PM** local time while the browser runs. It adds up to twelve new matches per run for manual review. You can pause it separately.
+- **Assistant imports** check enabled sources every 3–12 minutes while the browser is running. The shorter interval applies near local search slots and when the bridge is paired. Repeated batches still update source health without merging unchanged results. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
 - **Pause searches and imports** in the popup or tracker stops local discovery and feed imports. **Resume searches and imports** uses the saved settings. To pause a scheduled task running in your assistant account, use that assistant’s task controls.
 
 The prompt covers LinkedIn Jobs, Naukri, Workday and other boards. Openings that require sign-in can use `"applicationMethod":"manual"`. Choose **Apply manually**, sign in and use the toolbar to fill the form on request.
@@ -172,13 +206,15 @@ Use this if your ChatGPT task already writes job listings to a private JSON file
 
 1. Sign in to the ChatGPT account that owns the file in the browser where you installed the extension.
 2. In the tracker, open **ChatGPT scheduled search** in the setup panel or under **Job sources → Manage connections**. Paste the file’s Library link or file ID, click **Connect scheduled feed**, and approve browser access when prompted.
-3. On first install, confirm the next run and finish setup. Open **Job sources**, click **Sync now** and check the last-sync message. After that, the extension checks about every three minutes while imports are enabled.
+3. On first install, confirm the next run and finish setup. Open **Job sources**, click **Sync now** and check the last-sync message. After that, the extension checks every 3–12 minutes while imports are enabled.
 
 If you are configuring the task yourself, have it update the same Library file each run. Start with this empty feed:
 
 ```json
 {"format":"job-apply-assistant/v1","batches":[]}
 ```
+
+Older shortlists remain valid. Optional public metadata includes numeric `experienceMin` and `experienceMax` in years, `salaryMinLpa` and `salaryMaxLpa` in annual INR lakhs, `salaryType` (disclosed, unlisted or inferred), `budgetUrl` and `budgetDate` for estimates, `requiredSkills` and `preferredSkills` as arrays, `workMode`, `postedDate` and `expiresOn`. Use YYYY-MM-DD dates. Never put applicant information in a feed.
 
 Each batch needs a unique `id`, a current ISO 8601 `publishedAt` timestamp with a time zone, and a `jobs` array of up to six entries. Each job needs `company`, `title`, and a verified HTTPS `url`. Include `location` and `requisition` when known. For an explicit invitation to apply by email, use its public source URL and add `"applicationMethod":"email"`. Keep up to 40 batches from the last seven days.
 
@@ -212,7 +248,7 @@ With Node.js 22 or later, run `npm start` from the repository root and keep it r
 
 Review the editable search brief and times before checking **Run daily** and saving. The initial brief uses saved search preferences when a role is present. Later preference edits do not change a saved schedule. The brief goes to the CLI in command arguments. Keep secrets out of it. The extension does not attach your PDF.
 
-- The bridge checks every 30 seconds while awake. Default start windows begin at 12:30 and 18:00 IST and last 15 minutes. Each slot is claimed once, including across restarts. A successful search queues up to three jobs.
+- The bridge checks every 30 seconds while awake. Default windows begin at 12:30 and 18:00 in the configured zone and last 15 minutes. New settings start with browser time. Existing schedules without a zone retain Asia/Kolkata. Each slot is claimed once, including across restarts. A successful search queues up to three jobs.
 - Unsupported effort retries the same model at default effort. Model unavailability tries your backups, then Opus, Sonnet and Haiku for Claude, then the CLI default. Duplicate IDs are skipped. Selecting `auto` first starts with the CLI default. Authentication, quota and invalid results stop the run. Each attempt has a five-minute timeout. Refresh the panel to see the last result and requested model IDs.
 - This schedule is off by default and can consume plan limits or paid credits. It runs independently of hosted tasks, browser discovery and import pause. Avoid overlapping schedules. To stop it, uncheck **Run daily** and save before disconnecting. Settings live in `daily-search.json` in the bridge data directory.
 
@@ -222,8 +258,10 @@ Review the editable search brief and times before checking **Run daily** and sav
 
 Your profile, résumé, and tracker history live in the browser profile where you installed the extension. To update, replace the files in the **same extension folder**, then click **Reload** on its card on the browser’s extensions page.
 
-To move to another computer or browser profile, use **Backup & export → Export encrypted backup**, then **Restore backup** on the new install with the same passphrase. Reconnect sources and grant permissions there. **Export tracker** is the lighter option for job history and attempts only.
+To move to another computer or browser profile, use **Backup & export → Export encrypted backup**, then **Restore backup** on the new install with the same passphrase. Reconnect sources and grant permissions there. Encrypted backups include profile answers, versions, search preferences, private notes and job history. Existing saved preferences win on restore. Pairing, site permissions, employer approvals and active schedules stay out of backups. **Export tracker** is a plaintext history export that omits private notes, attached filenames, profile and PDFs.
 
 ## Development
 
 From the project root, run `npm test` with Node.js 22 or later. The bridge integration test needs permission to open a local loopback socket. Project layout and contributor guidance are in [AGENTS.md](AGENTS.md).
+
+CI also runs a disposable Chromium check in [bridge/browser-smoke.mjs](bridge/browser-smoke.mjs). Playwright is installed only for that CI job. No browser-test dependencies are required for regular use or the Node suite.

@@ -2,7 +2,7 @@ import {createInterface} from "node:readline";
 import {readFile} from "node:fs/promises";
 import {bridgeHost, bridgePort, shortlistPath, tokenPath} from "./settings.mjs";
 
-const serverInfo = {name: "job-apply-queue", version: "0.6.0"};
+const serverInfo = {name: "job-apply-queue", version: "1.5.0"};
 const supported = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const tool = {
   name: "queue_jobs",
@@ -13,6 +13,10 @@ const tool = {
       jobs: {type: "array", minItems: 1, maxItems: 3, items: {
         type: "object", required: ["company", "title", "url"], additionalProperties: false,
         properties: {
+          experienceMin:{type:"number"}, experienceMax:{type:"number"}, salaryMinLpa:{type:"number"}, salaryMaxLpa:{type:"number"},
+          salaryType:{enum:["disclosed","unlisted","inferred"]}, budgetUrl:{type:"string"}, budgetDate:{type:"string"},
+          workMode:{type:"string"}, postedDate:{type:"string"}, expiresOn:{type:"string"},
+          requiredSkills:{type:"array",items:{type:"string"}}, preferredSkills:{type:"array",items:{type:"string"}},
           company: {type: "string"}, title: {type: "string"}, location: {type: "string"},
           applicationMethod: {type: "string", enum: ["email", "manual"], description: "Use manual for postings requiring sign-in or manual application. For an explicit public invitation to apply by email, provide its HTTPS source in url."},
           requisition: {type: "string"}, url: {type: "string", description: "Verified direct HTTPS application URL"}

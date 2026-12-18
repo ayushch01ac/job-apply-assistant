@@ -1,3 +1,4 @@
+import {publicDetails} from "../extension/matching.mjs";
 import {scheduler} from "./search.mjs";
 import {createServer} from "node:http";
 import {randomBytes, randomUUID, timingSafeEqual} from "node:crypto";
@@ -44,7 +45,7 @@ function cleanJob(job) {
   if (!apply || apply.protocol !== "https:" || !publicHost || apply.username || apply.password || apply.port) {
     throw new Error("Use an HTTPS application URL on a public employer or job board domain.");
   }
-  return {company: company.trim(), title: title.trim(), location: location.trim(), requisition: requisition.trim(), url: apply.href,
+  return {...publicDetails(job), company: company.trim(), title: title.trim(), location: location.trim(), requisition: requisition.trim(), url: apply.href,
     ...(["email", "manual"].includes(job.applicationMethod) ? {applicationMethod: job.applicationMethod} : {})};
 }
 

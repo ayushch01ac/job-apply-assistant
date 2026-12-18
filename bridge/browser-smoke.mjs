@@ -1,0 +1,135 @@
+// CI only. Use a temporary copy, temporary profile and synthetic listings.
+// No account, real conversation, employer, or existing browser is contacted.
+import assert from "node:assert/strict";
+import {cp,mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {chromium} from "playwright";
+
+const dir=await mkdtemp(join(tmpdir(),"assistant-browser-"));
+const extension=join(dir,"extension");
+const errors=[];
+let context;
+try {
+  await cp(new URL("../extension/",import.meta.url),extension,{recursive:true});
+  const manifestPath=join(extension,"manifest.json");
+  const manifest=JSON.parse(await readFile(manifestPath,"utf8"));
+  manifest.host_permissions.push("https://chatgpt.com/*");
+  await writeFile(manifestPath,JSON.stringify(manifest));
+  context=await chromium.launchPersistentContext(join(dir,"profile"),{
+    channel:"chromium",headless:true,ignoreDefaultArgs:["--disable-extensions"],
+    args:["--disable-extensions-except="+extension,"--load-extension="+extension]
+  });
+  context.setDefaultTimeout(10000);
+  await context.route("https://**/*",route=>route.fulfill({contentType:"text/html",body:"<main>Fixture</main>"}));
+  const worker=context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
+  const base=worker.url().replace(/worker\.mjs$/,"");
+  const page=await context.newPage();
+  page.on("pageerror",error=>errors.push(error.message));
+  await page.goto(base+"dashboard.html");
+  await page.waitForSelector("#setup-panel");
+  await page.locator("#search-review > summary").click();
+  await page.locator("#role-guide > summary").click();
+  await page.selectOption("#suggested-role","HR Business Partner");
+  await page.click("#append-role");
+  assert.equal(await page.inputValue('[name="role"]'), "HR Business Partner");
+  assert.match(await page.inputValue('[name="skills"]'), /Workforce planning/);
+  assert.equal(await page.evaluate(async()=> (await chrome.storage.local.get("searchPreferences")).searchPreferences), undefined);
+  await page.locator("#search-review > summary").click();
+  await page.selectOption("#setup-provider","claude-web");
+  await page.waitForSelector("#open-claude");
+  await page.waitForFunction(()=>!document.querySelector("#setup-provider").disabled);
+  await page.selectOption("#setup-provider","chatgpt-web");
+  await page.waitForSelector("#open-chatgpt");
+  await page.waitForFunction(()=>!document.querySelector("#setup-provider").disabled);
+  const chat=await context.newPage();
+  const url="https://chatgpt.com/c/synthetic-fixture";
+  await chat.goto(url);
+  await page.evaluate(async url=>{
+    const {request}=await import("./bridge.mjs");
+    const resume={name:"Fixture.pdf",data:btoa("%PDF-1.0 fixture")};
+    await request("saveResume",{resume});
+    await request("connectWebChat",{url});
+    await request("saveSetup",{provider:"chatgpt-web",complete:true,source:url,scheduleConfirmed:true});
+    await request("saveCopy",{label:"Fixture"});
+  },url);
+  await page.reload();
+  await page.waitForSelector("#views");
+  assert.equal(await page.isVisible("#setup-panel"),false);
+  await page.click('a[href="#autofill"]');
+  await page.locator("#java-answers > summary").click();
+  await page.fill('[name="javaYears"]',"2");
+  await page.fill('[name="springYears"]',"1");
+  await page.fill('[name="expectedCtcLpa"]',"12");
+  await page.fill('[name="joiningDate"]',"2031-04-01");
+  await page.locator("#question-guide > summary").click();
+  await page.fill("#question-label","Years of experience in talent acquisition");
+  await page.fill("#question-value","1");
+  await page.click("#append-answer");
+  await page.click('#profile button[type="submit"]');
+  await page.getByText("Autofill profile saved.",{exact:true}).waitFor();
+  await page.reload();
+  await page.waitForSelector('#java-answers[open]');
+  assert.equal(await page.inputValue('[name="javaYears"]'), "2");
+  assert.equal(await page.inputValue('[name="springYears"]'), "1");
+  assert.equal(await page.inputValue('[name="answerBank"]'), "Years of experience in talent acquisition = 1");
+  await page.click('a[href="#sources"]');
+  await page.click("#edit-search");
+  await page.click("#use-profile-targets");
+  await page.waitForFunction(()=>document.querySelector('[name="joining"]').value==="1 April 2031");
+  assert.equal(await page.inputValue('[name="compensation"]'), "₹12 LPA+ annual CTC");
+  // Exercise the same migration used on extension update with an old record.
+  await page.evaluate(async()=>{
+    const {normalizeJob}=await import("./model.mjs");
+    const job=normalizeJob({company:"Fixture",title:"Engineer",requisition:"test-01"});
+    await chrome.storage.local.set({jobs:[job]});
+    const storage=await import("./tracker-store.mjs?migration");
+    if ((await storage.getJobs()).length!==1) throw Error("Migration failed");
+    if ((await chrome.storage.local.get("jobs")).jobs) throw Error("Legacy copy remains");
+  });
+  await page.reload();
+  await page.click('a[href="#applications"]');
+  await page.getByText("Add missing listing link",{exact:true}).click();
+  const listing="https://jobs.example.org/fixture";
+  await page.fill('[aria-label="Original job listing URL"]',listing);
+  await page.getByText("Save link",{exact:true}).click();
+  await page.waitForSelector("#jobs a[href='"+listing+"']");
+  await page.click("#jobs .extras summary");
+  await page.fill("#jobs textarea","Synthetic note");
+  await page.getByText("Save follow-up",{exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector("#message").textContent.includes("Follow-up saved"));
+  await page.reload();
+  await page.click("#jobs .extras summary");
+  assert.equal(await page.inputValue("#jobs textarea"),"Synthetic note");
+  const popup=await context.newPage();
+  await popup.goto(base+"popup.html");
+  await popup.click("#global-pause");
+  await page.waitForSelector('#global-pause[aria-pressed="true"]');
+  await page.click("#global-pause");
+  await page.waitForSelector('#global-pause[aria-pressed="false"]');
+  const open=async selector=>{
+    const [tab]=await Promise.all([context.waitForEvent("page"),page.click(selector)]);
+    await tab.waitForURL(listing);
+    await tab.close();
+  };
+  await open("#jobs .row-actions button:first-child");
+  await page.click('[data-status="All"]');
+  await open('#jobs a[href="'+listing+'"]');
+  await page.evaluate(async()=>{
+    const {request}=await import("./bridge.mjs");
+    const {jobs}=await request("state");
+    const {addRun}=await import("./runs.mjs");
+    const run=addRun(jobs[0],"Manual",{stage:"open",state:"Needs review",code:"tab_closed",detail:"Fixture"});
+    await request("importJobs",{batch:JSON.stringify([{...jobs[0],...run.change}])});
+  });
+  await page.click('a[href="#history"]');
+  await page.click(".activity-row summary");
+  await open('#activity a[href="'+listing+'"]');
+  await page.click('a[href="#analytics"]');
+  await page.waitForSelector("#stats .metric");
+  assert.deepEqual(errors,[]);
+  console.log("Disposable browser checks passed.");
+} finally {
+  await context?.close();
+  await rm(dir,{recursive:true,force:true});
+}

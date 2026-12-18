@@ -1,15 +1,22 @@
+import {localSearch} from "./local-search.mjs";
+import {copies,saveCopies,getJobs,saveJobs,editJob} from "./tracker-store.mjs";
+import {limits,selectQueue,dueReminders,intervalMinutes} from "./queue.mjs";
+import {boardsFrom} from "./boards.mjs";
+import {assess,localPreferences} from "./matching.mjs";
 import {isProviderChat, initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {flowDestination, runSteps} from "./flow.mjs";
-import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
+import {discoveryAlarm, nextSearch} from "./resume-discovery.mjs";
 import {conversationUrl, readWebChat} from "./web-chat.mjs";
 import {normalizeSearchPreferences} from "./search.mjs";
-import {decryptBackup, encryptBackup, restoreBackup, validateResume} from "./backup.mjs";
+import {decryptBackup, encryptBackup, restoreBackup} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, downloadLibraryFeed, feedAlarm, feedOrigin, libraryFeedId, libraryOrigin} from "./feed.mjs";
 import {buildDefaults} from "./build-defaults.mjs";
 import {additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
+
+const {runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches}=localSearch({preferences,publicState});
 
 let pending = Promise.resolve();
 function serial(work) {
@@ -25,7 +32,8 @@ const reviewable = job => job && ["Queued", "Needs review"].includes(job.status)
 
 async function preferences() {
   const {sync} = await chrome.storage.local.get("sync");
-  return {enabled: Boolean(buildDefaults.sync.libraryFeedId), ...buildDefaults.sync, ...sync};
+  const fresh = !sync && !(await chrome.storage.local.get("setup")).setup?.complete;
+  return {importOnly: fresh, enabled: Boolean(buildDefaults.sync.libraryFeedId), ...buildDefaults.sync, ...sync};
 }
 
 async function savePreferences(next) {
@@ -34,10 +42,12 @@ async function savePreferences(next) {
 
 async function scheduleSync() {
   const settings = await preferences();
-  if (!settings.enabled || settings.paused) {
+  if (!settings.enabled || settings.paused || !(await chrome.storage.local.get("setup")).setup?.complete) {
     await chrome.alarms.clear(feedAlarm);
-  } else if (!(await chrome.alarms.get(feedAlarm))) {
-    await chrome.alarms.create(feedAlarm, {periodInMinutes: 3});
+  } else {
+    const periodInMinutes = intervalMinutes(new Date(),Boolean(await pairingToken()));
+    if ((await chrome.alarms.get(feedAlarm))?.periodInMinutes !== periodInMinutes)
+      await chrome.alarms.create(feedAlarm, {periodInMinutes});
   }
 }
 
@@ -58,6 +68,7 @@ async function reopenChat(settings, discarded) {
 }
 
 async function syncFeed() {
+  if (!(await chrome.storage.local.get("setup")).setup?.complete) throw new Error("Finish setup before syncing jobs.");
   const settings = await preferences();
   if (settings.paused) throw new Error("Resume extension searches first.");
   if (!settings.enabled) throw new Error("Enable imports in the tracker first.");
@@ -74,7 +85,11 @@ async function syncFeed() {
           timestamp => { latest = Math.max(latest, timestamp); });
         record.checkedAt = Date.now();
         record.resultAt = latest || null;
-        return jobs;
+        const bytes = new TextEncoder().encode(JSON.stringify(jobs));
+        const fingerprint = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",bytes))).join(".");
+        const unchanged = fingerprint===record.fingerprint;
+        record.fingerprint=fingerprint;
+        return unchanged ? [] : jobs.map(job=>({...job,source:key}));
       } catch (error) {
         record.error = error.message;
         throw error;
@@ -93,11 +108,12 @@ async function syncFeed() {
     const incoming = available.flatMap(result => result.value);
     const jobs = await getJobs();
     const batch = mergeJobs(jobs, incoming.map(job => ({...job, scheduled: true})));
-    if (JSON.stringify(batch.jobs) !== JSON.stringify(jobs)) {
-      await chrome.storage.local.set({jobs: batch.jobs});
-    }
+    await saveJobs(batch.jobs,jobs);
     let opened = 0;
-    const toOpen = settings.importOnly ? [] : batch.jobs.filter(job => job.scheduled && canScheduleJob(job)).slice(0, 3);
+    const {searchPreferences:values,discovery,profile} = await chrome.storage.local.get(["searchPreferences","discovery","profile"]);
+    const searchPreferences=localPreferences(values,batch.jobs,profile?.employer);
+    await alertMatches(batch.jobs.slice(jobs.length),searchPreferences,discovery?.terms);
+    const toOpen = settings.importOnly ? [] : selectQueue(batch.jobs,settings,searchPreferences,discovery?.terms);
     const batchId = crypto.randomUUID();
     for (const job of toOpen) {
       const runId = await startRun(job.id, "Scheduled", "open", "tab_opening", "Opening a match from the local queue.", {launched: true, status: "Needs review"}, batchId);
@@ -105,11 +121,11 @@ async function syncFeed() {
       try {
         tab = await openJob(job, false, runId);
       } catch {
-        await pauseRun(job.id, runId, "open", "tab_open_failed", "Brave could not open the application tab.", {failed: true});
+        await pauseRun(job.id, runId, "open", "tab_open_failed", "The browser could not open the application tab.", {failed: true});
         continue;
       }
       opened++;
-      await logRun(job.id, runId, "open", "Running", "tab_opened", "Application tab created in Brave.");
+      await logRun(job.id, runId, "open", "Running", "tab_opened", "Application tab created in the browser.");
       const {issue: blocked} = await scheduledAction(job, webUrl(job.url));
       if (blocked) {
         await pauseRun(job.id, runId, blocked.stage, blocked.code, blocked.detail);
@@ -121,6 +137,7 @@ async function syncFeed() {
       ...(batch.added ? {lastImport: Date.now()} : {}), added: batch.added, opened});
     return {added: batch.added, opened, ...(sourceError ? {sourceError} : {}), ...(skipped.length ? {skipped} : {})};
   } catch (error) {
+    for (const [key,record] of Object.entries(health)) record.fingerprint=settings.health?.[key]?.fingerprint;
     await savePreferences({health, error: error.message});
     throw error;
   }
@@ -128,20 +145,9 @@ async function syncFeed() {
 
 async function readScheduledFeed(id, onInvalid, onBatch) {
   if (!await chrome.permissions.contains({origins: [libraryOrigin]})) {
-    throw new Error("Allow Brave to read your private scheduled feed in the tracker.");
+    throw new Error("Allow the browser to read your private scheduled feed in the tracker.");
   }
   return downloadLibraryFeed(id, fetch, onInvalid, onBatch);
-}
-
-async function editJob(id, transform) {
-  const jobs = await getJobs();
-  const index = jobs.findIndex(job => job.id === id);
-  if (index < 0) throw new Error("The role was not found.");
-  const changes = transform(jobs[index]);
-  if (changes) {
-    jobs[index] = {...jobs[index], ...changes};
-    await chrome.storage.local.set({jobs});
-  }
 }
 
 async function startRun(jobId, mode, stage, code, detail, changes = {}, batchId) {
@@ -164,6 +170,7 @@ async function logRun(jobId, runId, stage, state, code, detail, fields, changes 
 }
 
 async function pauseRun(jobId, runId, stage, code, detail, {fields, failed = false} = {}) {
+  if (failed) await alertUser("An application failed. Check Activity before retrying.");
   await logRun(jobId, runId, stage, failed ? "Failed" : "Needs review", code, detail, fields,
     {status: "Needs review", evidence: detail});
 }
@@ -234,7 +241,7 @@ async function approvalIssue(job, url) {
     return {stage: "form", code: "direct_form_needed", detail: "This link opens a job listing. Open the employer’s application form to continue."};
   }
   if (!submitDestination(job, url)) {
-    return {stage: "form", code: "requisition_or_origin_changed", detail: "The tab moved away from the queued application link. Check the destination in Brave."};
+    return {stage: "form", code: "requisition_or_origin_changed", detail: "The tab moved away from the queued application link. Check the destination in the browser."};
   }
   const approval = (await approvedEmployers()).find(row => row.origin === url.origin && row.company === job.company);
   if (!approval) return {stage: "authorization", code: "employer_not_approved", detail: "No saved employer approval. Open the application form and choose Review submission approval in the extension, or enable queued autofill in Permissions to fill without submitting."};
@@ -244,15 +251,17 @@ async function approvalIssue(job, url) {
     return {stage: "authorization", code: "saved_profile_changed", detail: "The saved profile or résumé changed. Approve this employer again."};
   }
   if (!await chrome.permissions.contains({origins: [url.origin + "/*"]})) {
-    return {stage: "authorization", code: "employer_access_missing", detail: "Brave site access for this employer needs approval."};
+    return {stage: "authorization", code: "employer_access_missing", detail: "Browser site access for this employer needs approval."};
   }
   return null;
 }
 
 async function canAutofill(job, url) {
+  if (!(await chrome.storage.local.get("setup")).setup?.complete) return false;
   const settings = await preferences();
-  return !settings.paused && !job.applicationMethod && job.scheduled && exactPage(job, url) && settings.queuedAutofill === true &&
-    await chrome.permissions.contains({origins: [queuedAutofillOrigin]});
+  return settings.enabled && !settings.paused && !job.applicationMethod && job.scheduled && exactPage(job, url) && !settings.importOnly &&
+    ((settings.sites?.includes(url.origin) && await chrome.permissions.contains({origins:[url.origin+"/*"]})) ||
+    (settings.queuedAutofill === true && await chrome.permissions.contains({origins: [queuedAutofillOrigin]})));
 }
 
 async function scheduledAction(job, url) {
@@ -263,7 +272,9 @@ async function scheduledAction(job, url) {
 
 async function autofillOpenJobs() {
   const jobs = await getJobs();
-  const queued = jobs.filter(job => job.scheduled && reviewable(job));
+  const {searchPreferences,profile}=await chrome.storage.local.get(["searchPreferences","profile"]);
+  const prefs=localPreferences(searchPreferences,jobs,profile?.employer);
+  const queued = jobs.filter(job => job.scheduled && reviewable(job) && !assess(job,prefs).reasons.length);
   if (!queued.length) return 0;
   let prepared = 0;
   const seen = new Set();
@@ -286,14 +297,19 @@ async function autoRunOnTab(tabId, tab, context) {
   const job = jobs.find(item => item.id === context.jobId);
   if (!reviewable(job) || !canInterrupt(job.runs?.find(run => run.id === context.runId))) return;
   await saveContext(tabId, {...context, autoChecked: true});
-  const block = syncBlock(await preferences());
+  const block = !(await chrome.storage.local.get("setup")).setup?.complete ? "Finish setup first." : syncBlock(await preferences());
   if (block) {
     await pauseRun(job.id, context.runId, "open", "automation_paused", block);
     return;
   }
+  const {searchPreferences,profile}=await chrome.storage.local.get(["searchPreferences","profile"]);
+  if (assess(job,localPreferences(searchPreferences,jobs,profile?.employer)).reasons.length) {
+    await pauseRun(job.id,context.runId,"validation","preferences_changed","This job no longer matches your filters.");
+    return;
+  }
   const url = webUrl(tab.url);
   if (!url) {
-    await pauseRun(job.id, context.runId, "form", "tab_url_unavailable", "Brave could not read the final application URL. Check the open tab.");
+    await pauseRun(job.id, context.runId, "form", "tab_url_unavailable", "The browser could not read the final application URL. Check the open tab.");
     return;
   }
   const {issue, submit} = await scheduledAction(job, url);
@@ -312,13 +328,9 @@ async function autoRunOnTab(tabId, tab, context) {
   });
 }
 
-async function getJobs() {
-  return (await chrome.storage.local.get("jobs")).jobs ?? [];
-}
-
 async function getState() {
-  const state = await chrome.storage.local.get(["jobs", "profile", "resume"]);
-  return {...state, jobs: state.jobs ?? [], profile: {...defaultProfile, ...buildDefaults.profile, ...state.profile}};
+  const state = await chrome.storage.local.get(["profile", "resume", "searchPreferences"]);
+  return {...state, jobs: await getJobs(), profile: {...defaultProfile, ...buildDefaults.profile, ...state.profile}};
 }
 
 async function publicState() {
@@ -330,54 +342,15 @@ async function publicState() {
     approvedEmployers: (await approvedEmployers()).map(({company, origin}) => ({company, origin}))};
 }
 
-async function runResumeSearch() {
-  const {discovery} = await chrome.storage.local.get("discovery");
-  if (!discovery?.enabled || (await preferences()).paused) return;
-  try {
-    const jobs = await getJobs();
-    const {searchPreferences} = await chrome.storage.local.get("searchPreferences");
-    const result = await findResumeJobs(discovery.terms, fetch, jobs, searchPreferences);
-    const batch = mergeJobs(jobs, result.jobs.map(job => ({...job, source: "board"})));
-    const status = `Last search ${new Date().toLocaleString()}. ${batch.added} new matches. ${result.failed} employer boards unavailable.`;
-    await chrome.storage.local.set({jobs: batch.jobs, discovery: {...discovery, status}});
-  } catch {
-    await chrome.storage.local.set({discovery: {...discovery, status: "Search failed. Retrying at the next scheduled time."}});
-  } finally {
-    await chrome.alarms.create(discoveryAlarm, {when: nextSearch()});
-  }
-}
-
-async function restoreSearchAlarm() {
-  const {discovery} = await chrome.storage.local.get("discovery");
-  if (discovery?.enabled && !(await preferences()).paused && !await chrome.alarms.get(discoveryAlarm)) {
-    await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
-  }
-}
-
-async function saveResume(resume, terms = []) {
-  const {discovery} = await chrome.storage.local.get("discovery");
-  const readable = Array.isArray(terms) && terms.length > 0;
-  const enabled = readable && !(discovery?.terms?.length && !discovery.enabled);
-  const vocabulary = ["Java", "Spring Boot", "Kafka", "Redis", "MySQL", "PostgreSQL", "MongoDB", "Hibernate", "Python", "React", "TypeScript", "Docker", "Kubernetes", "AWS", "Go", "Rust", "C++", "Azure", "GCP", "Django", "Node", "SQL"];
-  const before = new Set(discovery?.terms);
-  const after = new Set(terms);
-  const added = vocabulary.filter(skill => after.has(skill.toLowerCase()) && !before.has(skill.toLowerCase()));
-  const removed = vocabulary.filter(skill => before.has(skill.toLowerCase()) && !after.has(skill.toLowerCase()));
-  const skillChanges = readable ? [added.length && "Newly detected: " + added.join(", "), removed.length && "No longer detected: " + removed.join(", ")].filter(Boolean).join(". ") : "PDF text unavailable. Enter your preferred skills manually.";
-  await chrome.storage.local.set({resume: validateResume(resume), searchRevision: crypto.randomUUID(), discovery: {
-    enabled, skillChanges, terms: readable ? terms.slice(0, 6000) : [], status: enabled ? "First search queued." : readable ? "Résumé search paused." : "Upload a text-based PDF to start matching."
-  }});
-  if (enabled && !(await preferences()).paused) await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
-  else await chrome.alarms.clear(discoveryAlarm);
-  return publicState();
-}
-
 async function restoreTracker(file, passphrase) {
   const snapshot = await decryptBackup(file, passphrase);
   const state = await getState();
   const {profile} = await chrome.storage.local.get("profile");
-  const {values, added, duplicates} = restoreBackup({...state, profile}, snapshot);
-  await chrome.storage.local.set(values);
+  const {values, added, duplicates} = restoreBackup({...state, profile, copies:await copies()}, snapshot);
+  const {jobs,copies:restored,...settings} = values;
+  await saveJobs(jobs,state.jobs);
+  if (restored) await saveCopies(restored);
+  await chrome.storage.local.set(settings);
   return {...await publicState(), added, duplicates};
 }
 
@@ -387,8 +360,9 @@ async function changeStatus(jobId, status, evidence = "Manually recorded in the 
   const job = jobs.find(item => item.id === jobId);
   if (!job) throw new Error("The role was not found.");
   if (job.status === status) return publicState();
-  const appliedDate = status === "Applied" ? todayLocal() : "";
-  let updated = {...job, status, appliedDate, evidence};
+  const appliedDate = status === "Applied" ? job.appliedDate || todayLocal() : job.appliedDate;
+  let updated = {...job, status, appliedDate, evidence, milestones:[...new Set([...(job.milestones??[]),job.status,status])]};
+  if (status==="Rejected") updated.rejectedAt=Date.now();
   if (!reviewable(updated)) {
     for (const attempt of (job.runs ?? []).filter(canInterrupt)) {
       const stage = lastEvent(attempt).stage;
@@ -397,7 +371,7 @@ async function changeStatus(jobId, status, evidence = "Manually recorded in the 
       if (change) updated = {...updated, ...change};
     }
   }
-  await chrome.storage.local.set({jobs: jobs.map(item => item.id === jobId ? updated : item)});
+  await saveJobs(jobs.map(item => item.id === jobId ? updated : item),jobs);
   return publicState();
 }
 
@@ -423,10 +397,65 @@ async function changeState(message) {
       }
       return {...state, setup, searchPreferences: stored.searchPreferences};
     }
+    case "jobs": return getJobs();
+    case "limits": {
+      const values=limits(message.values);
+      if (values.notify && !await chrome.permissions.contains({permissions:["notifications"]})) throw Error("Grant notification access first.");
+      await savePreferences(values);
+      return preferences();
+    }
+    case "details":
+      await editJob(message.jobId,job=>{
+        const remindAt=Number(message.remindAt)||0;
+        if (remindAt<0 || remindAt>=253402214400000) throw Error("Choose a valid reminder date.");
+        return {notes:String(message.notes ?? "").slice(0,2000),remindAt,reminded:job.remindAt===remindAt && !!job.reminded};
+      });
+      return {};
+    case "bulk": {
+      if (!["save","Skipped","Closed"].includes(message.action) || !Array.isArray(message.ids)) throw Error("Check your selection.");
+      const jobs=await getJobs();
+      const ids=new Set(message.ids);
+      const updated=jobs.map(job=>{
+        if (!ids.has(job.id)) return job;
+        if (message.action==="save") return {...job,bookmark:true};
+        if (!reviewable(job) || activeFlows.has(job.id) || job.runs?.some(canInterrupt) || pendingAttempt(job)) return job;
+        return {...job,status:message.action,scheduled:false};
+      });
+      await saveJobs(updated,jobs);
+      return {changed:updated.filter((job,i)=>job!==jobs[i]).length};
+    }
+    case "bookmark":
+      await editJob(message.jobId,()=>({bookmark:message.enabled===true}));
+      return {};
+    case "copies":
+      return (await copies()).map(({id,label,terms,resume})=>({id,label,terms,name:resume.name}));
+    case "saveCopy": {
+      const rows=await copies();
+      const {resume,discovery}=await chrome.storage.local.get(["resume","discovery"]);
+      const label=String(message.label ?? "").trim().slice(0,60);
+      if (!resume || !label || rows.length>=4 || rows.some(row=>row.label===label)) throw Error("Save an active PDF under a unique name. Up to four copies are supported.");
+      await saveCopies([...rows,{id:crypto.randomUUID(),label,resume,terms:discovery?.terms ?? []}]);
+      return {};
+    }
+    case "deleteCopy":
+      await saveCopies((await copies()).filter(row=>row.id!==message.id));
+      return {};
+    case "useCopy": {
+      const row=(await copies()).find(row=>row.id===message.id);
+      if (!row) throw Error("Saved PDF missing.");
+      return saveResume(row.resume,row.terms);
+    }
     case "exportBackup":
-      return {file: await encryptBackup(await getState(), message.passphrase)};
+      return {file: await encryptBackup({...await getState(), copies:await copies()}, message.passphrase)};
     case "restoreBackup":
       return restoreTracker(message.file, message.passphrase);
+    case "saveBoards": {
+      const origins = [...new Set(boardsFrom(message.value).map(board=>board.origin+"/*"))];
+      if (!await chrome.permissions.contains({origins})) throw Error("Grant access to the selected board APIs first.");
+      await chrome.storage.local.set({boards:message.value});
+      if (!(await preferences()).paused) await chrome.alarms.create(discoveryAlarm,{when:Date.now()+1000});
+      return {};
+    }
     case "saveProfile":
       await chrome.storage.local.set({profile: normalizeProfile(message.profile)});
       return publicState();
@@ -472,6 +501,12 @@ async function changeState(message) {
       }
       if (!await chrome.permissions.contains({origins: [url.origin + "/*"]})) throw new Error("Grant access to the conversation site first.");
       const sync = await preferences();
+      if (sync.chatUrl!==url.href) {
+        const {sourceRevisions={}}=await chrome.storage.local.get("sourceRevisions");
+        delete sourceRevisions["chatgpt-web"];
+        delete sourceRevisions["claude-web"];
+        await chrome.storage.local.set({sourceRevisions});
+      }
       await savePreferences({chatUrl: url.href, enabled: true, error: "", ...(sync.chatUrl === url.href ? {} : {
         chatConfirmed: false, autoReopen: false, reopenAfter: 0, health: {...sync.health, chat: null}
       })});
@@ -497,6 +532,11 @@ async function changeState(message) {
       if (!id) throw new Error("Enter the ChatGPT Library link or file ID for your scheduled JSON feed.");
       await readScheduledFeed(id);
       const sync = await preferences();
+      if (sync.libraryFeedId!==id) {
+        const {sourceRevisions={}}=await chrome.storage.local.get("sourceRevisions");
+        delete sourceRevisions.chatgpt;
+        await chrome.storage.local.set({sourceRevisions});
+      }
       await savePreferences({libraryFeedId: id, enabled: true, error: "",
         ...(sync.libraryFeedId === id ? {} : {health: {...sync.health, library: null}})});
       await scheduleSync();
@@ -517,7 +557,13 @@ async function changeState(message) {
     case "confirmSearchUpdate": {
       const {searchRevision} = await chrome.storage.local.get("searchRevision");
       if (!message.revision || searchRevision !== message.revision) throw new Error("Search changed. Copy the latest update first.");
-      await chrome.storage.local.set({confirmedSearchRevision: searchRevision});
+      const {provider,source}=message;
+      const sync=await preferences();
+      if (![...recurringSources,"mcp","claude"].includes(provider)) throw Error("Choose a saved search first.");
+      if (recurringSources.includes(provider) && (!source || (provider==="chatgpt" ? source!==sync.libraryFeedId :
+        source!==sync.chatUrl || !scheduledConversation(provider,source)))) throw Error("Results destination changed. Copy the update again.");
+      const {sourceRevisions}=await chrome.storage.local.get("sourceRevisions");
+      await chrome.storage.local.set({confirmedSearchRevision:searchRevision,sourceRevisions:{...sourceRevisions,[provider]:searchRevision}});
       return {};
     }
     case "getPause":
@@ -561,10 +607,17 @@ async function changeState(message) {
           }
           if (!feed) changes.sync = {...sync, chatConfirmed: true};
           next.confirmedProvider = provider;
-          if (first && searchRevision) changes.confirmedSearchRevision = searchRevision;
+          if (first && searchRevision) {
+            changes.confirmedSearchRevision=searchRevision;
+            changes.sourceRevisions={[provider]:searchRevision};
+          }
         }
       }
       await chrome.storage.local.set(changes);
+      if (complete) {
+        await scheduleSync();
+        await restoreSearchAlarm();
+      }
       return next;
     }
     case "setSync": {
@@ -589,9 +642,17 @@ async function changeState(message) {
       const prepared = message.enabled ? await autofillOpenJobs() : 0;
       return {...await publicState(), prepared};
     }
+    case "allowSite": {
+      const site=webUrl(message.url);
+      if (!site || (message.enabled && !await chrome.permissions.contains({origins:[site.origin+"/*"]}))) throw Error("Approve this site first.");
+      const sites=new Set((await preferences()).sites ?? []);
+      if (message.enabled) sites.add(site.origin); else sites.delete(site.origin);
+      await savePreferences({sites:[...sites]});
+      return {};
+    }
     case "setQueuedAutofill": {
       if (message.enabled && !await chrome.permissions.contains({origins: [queuedAutofillOrigin]})) {
-        throw new Error("Allow HTTPS site access in Brave to enable queued autofill.");
+        throw new Error("Allow HTTPS site access in the browser to enable queued autofill.");
       }
       await savePreferences({queuedAutofill: message.enabled === true});
       const prepared = message.enabled ? await autofillOpenJobs() : 0;
@@ -601,8 +662,8 @@ async function changeState(message) {
       const jobs = await getJobs();
       const skipped = [];
       const report = reason => skipped.push(reason);
-      const {jobs: merged, added, duplicates} = mergeJobs(jobs, parseBatch(message.batch, report), report);
-      await chrome.storage.local.set({jobs: merged});
+      const {jobs: merged, added, duplicates} = mergeJobs(jobs, parseBatch(message.batch, report).map(row => ({...row, source:"manual", scheduled: false})), report);
+      await saveJobs(merged,jobs);
       return {jobs: merged, added, duplicates, skipped};
     }
     case "addListingUrl": {
@@ -707,6 +768,7 @@ async function runApplication(message) {
         args: [profile, pdf, consent, url.href, seen]
       });
       const result = response?.result;
+      if (result?.attached && pdf) await editJob(jobId,()=>({resumeUsed:pdf.name}));
       if (!result) throw new Error("Unable to inspect the current application step.");
       if (!result.waiting && !result.blocked) {
         await logRun(jobId, runId, "autofill", "Running", "step_filled",
@@ -793,7 +855,7 @@ function compatibleJob(job, current) {
 
 const resumeReasons = {
   resume_ambiguous: "More than one résumé field was found. Select the file manually.",
-  resume_field_not_found: "Brave found no accessible résumé input on this form.",
+  resume_field_not_found: "The browser found no accessible résumé input on this form.",
   resume_already_selected: "A résumé is already selected. Verify that file before submitting.",
   resume_pdf_not_accepted: "The résumé field does not accept PDF.",
   resume_rejected: "The form did not retain the selected PDF."
@@ -862,7 +924,7 @@ async function fillTab(tabId, options) {
         const forms = globalThis.jobApplyForms;
         await forms.waitForForm(forms.applicationStep);
         if (location.href !== expectedUrl) return {blocked: "The selected page changed. Reopen the extension.", code: "requisition_or_origin_changed"};
-        return forms.fillStep(profile, pdf, allowConsent);
+        return forms.fillStep(profile, pdf, allowConsent, undefined, true);
       },
       args: [pageUrl(url), profile, resumeToAttach, allowConsent]
     }) : standard ? await chrome.scripting.executeScript({
@@ -888,7 +950,7 @@ async function fillTab(tabId, options) {
     });
     result = run?.result;
   } catch {
-    return stop("form", "form_read_failed", "Brave could not read or fill the form. Check whether the tab or site access changed.", {failed: true});
+    return stop("form", "form_read_failed", "The browser could not read or fill the form. Check whether the tab or site access changed.", {failed: true});
   }
   if (!result) return stop("form", "form_result_missing", "The application form stopped responding.", {failed: true});
   if (result.blocked) return stop("form", result.code ?? "form_blocked", result.blocked);
@@ -899,6 +961,7 @@ async function fillTab(tabId, options) {
   }
   if (result.consentChecked) await update("validation", "Running", "resume_processing_consented", "Checked the approved application data-processing consent.");
   if (attachRequested && result.attached) {
+    if (job && resume) await editJob(job.id,()=>({resumeUsed:resume.name}));
     await update("resume", "Running", result.reused ? "resume_ready" : "resume_attached",
       result.reused ? "The saved PDF is already attached." : "The form accepted the saved PDF.");
   }
@@ -920,7 +983,7 @@ async function fillTab(tabId, options) {
   try {
     await installWatch(tabId, watch, false);
   } catch {
-    return stop("confirmation", "watch_start_failed", "Brave could not start monitoring this tab.", {failed: true});
+    return stop("confirmation", "watch_start_failed", "The browser could not start monitoring this tab.", {failed: true});
   }
 
   if (result.submissionIssue) {
@@ -947,7 +1010,7 @@ async function fillTab(tabId, options) {
   await saveContext(tabId, {...watch, submitRequested: true});
   await update("validation", "Running", "checking_final_form", "Checking the approved answers, documents and submit control.");
   if (standard) {
-    await update("submission", "Awaiting confirmation", "submission_started", "Checking and submitting the approved form in Brave.");
+    await update("submission", "Awaiting confirmation", "submission_started", "Checking and submitting the approved form in the browser.");
   }
   let attempt;
   try {
@@ -970,7 +1033,7 @@ async function fillTab(tabId, options) {
   }
 
   if (!attempt) {
-    const reason = "Brave could not verify whether Submit was clicked. Check the employer page before retrying.";
+    const reason = "The browser could not verify whether Submit was clicked. Check the employer page before retrying.";
     await update("submission", "Awaiting confirmation", "submission_result_unknown", reason, [], {evidence: reason});
     return {...result, watching: true, reason};
   }
@@ -1048,6 +1111,10 @@ async function recordEvidence(message, sender) {
 
 async function expireRuns(now = Date.now()) {
   const jobs = await getJobs();
+  const due=dueReminders(jobs,now);
+  if (due.length && await alertUser(due.length+" application reminder(s) due. Open Overview to review.")) {
+    await saveJobs(jobs.map(job=>due.includes(job)?{...job,reminded:true}:job),jobs);
+  }
   for (const job of jobs.filter(reviewable)) {
     for (const run of (job.runs ?? []).filter(canInterrupt)) {
       const event = lastEvent(run);
@@ -1057,7 +1124,7 @@ async function expireRuns(now = Date.now()) {
           "The employer did not show a recognized confirmation within two minutes. Check the open tab before retrying.");
       } else {
         await pauseRun(job.id, run.id, event.stage, "application_step_timeout",
-          "This step did not finish within two minutes. Check the open Brave tab.");
+          "This step did not finish within two minutes. Check the open browser tab.");
       }
     }
   }
@@ -1090,13 +1157,13 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
         await installWatch(tabId, watch);
       } else if (watch.token && tab.url) {
         await pauseRun(watch.jobId, watch.runId, "confirmation", "confirmation_origin_changed",
-          "The tab moved away from the employer’s website. Verify the outcome in Brave.");
+          "The tab moved away from the employer’s website. Verify the outcome in the browser.");
       } else if (!watch.token) {
         await autoRunOnTab(tabId, tab, watch);
       }
     } catch {
       await pauseRun(watch.jobId, watch.runId, watch.token ? "confirmation" : "form", "brave_step_failed",
-        "Brave could not complete this step. The application tab was left open.", {failed: true});
+        "The browser could not complete this step. The application tab was left open.", {failed: true});
     }
   }).catch(() => {});
 });
@@ -1110,7 +1177,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
       const run = job?.runs?.find(item => item.id === context.runId);
       if (reviewable(job) && canInterrupt(run)) {
         await pauseRun(job.id, run.id, lastEvent(run).stage, "tab_closed",
-          "The Brave tab closed before this step finished.");
+          "The tab closed before this step finished.");
       }
     }
     await chrome.storage.session.remove(tabKey(tabId));
@@ -1123,7 +1190,7 @@ if (chrome.alarms) {
   };
   chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === discoveryAlarm) serial(runResumeSearch).catch(() => {});
-    if (alarm.name === feedAlarm) serial(syncFeed).catch(() => {});
+    if (alarm.name === feedAlarm) serial(async()=>{await scheduleSync(); await syncFeed();}).catch(() => {});
     if (alarm.name === reviewAlarm) serial(expireRuns).catch(() => {});
   });
   chrome.runtime.onStartup.addListener(() => {

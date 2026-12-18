@@ -1,3 +1,4 @@
+import {publicDetails} from "./matching.mjs";
 import {normalizeJob, webUrl} from "./model.mjs";
 
 export const feedOrigin = "http://127.0.0.1/*";
@@ -18,7 +19,7 @@ export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => 
       try {
         if (!webUrl(raw?.url)) throw new Error("Missing or invalid HTTPS application URL.");
         const {company, title, location, requisition, url} = raw;
-        const job = {company, title, location, requisition, url};
+        const job = {...publicDetails(raw),company, title, location, requisition, url};
         if (["email", "manual"].includes(raw.applicationMethod)) job.applicationMethod = raw.applicationMethod;
         normalizeJob(job);
         return [job];

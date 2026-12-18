@@ -261,3 +261,39 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
 #once-prompt { margin-bottom: 8px; width: 100%; }
 #reopen-setting { margin-bottom: 6px; }
 #sync-actions { margin-top: 12px; }
+
+.tools, .data-line { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:10px 16px; border-bottom:1px solid var(--border); }
+.tools + .tools { padding-block:3px; font-size:13px; }
+.tools input[type=search] { flex:1 1 200px; min-width:0; }
+.tools select, .extras select { background:white; padding:7px; border-radius:6px; border:1px solid var(--border); color:var(--green); }
+.data-line { justify-content:space-between; padding:12px 0; font-size:14px; overflow-wrap:anywhere; }
+.metrics { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin-bottom:20px; }
+.metric { background:white; border:1px solid var(--border); border-radius:12px; padding:18px; font-size:14px; color:var(--muted); }
+.metric strong { display:block; font-size:28px; font-weight:650; color:var(--green); }
+.metric:first-child { background:var(--green); color:white; }
+.metric:first-child strong { color:white; }
+[data-view] .card + .card { margin-top:16px; }
+.job-row>div:nth-child(2) { flex:1; min-width:0; overflow-wrap:anywhere; }
+.job-row .pick { align-self:flex-start; accent-color:var(--green); margin:4px 1px 0 0; }
+.job-row .row-actions { max-width:43%; flex-wrap:wrap; justify-content:flex-end; }
+.extras details { border:0; padding:0; margin:6px 0; font-size:13px; }
+.extras details[open] { background:#f5f8f5; padding:12px; border-radius:8px; }
+.extras textarea { margin-top:10px; min-height:64px; }
+.extras button, .extras select { margin:8px 6px 4px 0; }
+#more { margin:8px 16px; }
+#limits, #copies, #reminders { margin-top:10px; }
+@media (max-width:670px) {
+  .job-row .row-actions { max-width:100%; justify-content:flex-start; }
+  .tools > * { max-width:100%; }
+  .job-row > div { width:100%; }
+}
+
+#role-guide, #question-guide, #java-answers {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+#role-guide { margin-bottom: 14px; }
+#suggested-role { display: block; width: 100%; margin-top: 5px; }
+#java-answers .form-grid, #append-answer { margin-top: 10px; }

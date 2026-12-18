@@ -20,6 +20,8 @@
   <div class="workspace">
   <nav id="views" aria-label="Tracker sections" hidden>
     <span>Workspace</span>
+    <a href="#overview">Overview</a>
+    <a href="#analytics">Analytics</a>
     <a href="#applications">Applications</a>
     <a href="#history">Activity</a>
     <a href="#add">Add jobs</a>
@@ -40,6 +42,19 @@
       <div id="setup-preferences"></div>
       <div id="setup-connections"></div>
     </section>
+    <section data-view="overview" hidden>
+      <div class="section-heading"><h1>Overview</h1><a href="#applications">View applications</a></div>
+      <div id="today" class="metrics"></div>
+      <section class="card settings"><h2>Search activity</h2><p id="last-check"></p><a href="#sources">Check sources</a></section>
+      <section class="card settings"><h2>Reminders</h2><div id="reminders"></div></section>
+    </section>
+    <section data-view="analytics" hidden>
+      <div class="section-heading"><h1>Analytics</h1><a href="#history">Review attempts</a></div>
+      <div id="stats" class="metrics"></div>
+      <section class="card settings"><h2>Results by source</h2><div id="source-results"></div></section>
+      <section class="card settings"><h2>Application sites</h2><div id="portal-results"></div>
+      <p class="muted">Interview rates use roles with an applied date. Fill rates use runs with field counts. Failures exclude steps waiting for review.</p></section>
+    </section>
     <div data-view="applications" hidden>
     <section class="section-heading">
       <div>
@@ -58,7 +73,20 @@
         <button type="button" class="filter" data-status="Skipped" aria-pressed="false">Skipped</button>
         <button type="button" class="filter" data-status="All" aria-pressed="false">All</button>
       </div>
+      <div class="tools">
+        <input id="job-query" type="search" aria-label="Find a job" placeholder="Company, role, city or skill">
+        <select id="job-sort" aria-label="Sort"><option value="fit">Best fit</option><option value="new">Newest</option><option value="queue">Queue order</option></select>
+        <select id="stage-filter" aria-label="Hiring stage"><option value="">Hiring stage</option></select>
+        <label><input id="eligible" type="checkbox"> Within filters</label>
+        <label><input id="bookmarks" type="checkbox"> Saved only</label>
+      </div>
+      <div class="tools"><label><input id="select-page" type="checkbox"> Select page</label>
+        <button id="shortlist" class="text-button">Save selected</button>
+        <button id="skip-many" class="text-button">Skip selected</button>
+        <button id="close-many" class="text-button">Archive selected</button>
+      </div>
       <div id="jobs"></div>
+      <button id="more" type="button" class="text-button" hidden>Show more</button>
     </section>
 
     </div>
@@ -101,6 +129,11 @@
             <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
           </div>
         </div>
+        <details><summary>Saved résumé versions</summary>
+          <p>Save a copy before replacing the active PDF. Switching changes the search profile and requires fresh employer approval. Only the active PDF is attached.</p>
+          <form id="save-copy"><label>Version name<input id="copy-name" maxlength="60" required></label><button>Save active PDF as a copy</button></form>
+          <div id="copies"></div>
+        </details>
         <p class="muted">Save the answers you want to use on application forms in this browser.</p>
         <form id="profile">
           <h3>Contact details</h3>
@@ -129,6 +162,32 @@
             <label>Portfolio URL<input name="portfolio" type="url"></label>
             <label>GitHub URL<input name="github" type="url"></label>
           </div>
+          <h3>Screening answers</h3>
+          <details id="java-answers">
+            <summary>Java and Spring Boot</summary>
+            <div class="form-grid">
+              <label>Java experience in years<input name="javaYears" type="number" min="0" step="any"></label>
+              <label>Spring Boot experience in years<input name="springYears" type="number" min="0" step="any"></label>
+            </div>
+          </details>
+          <div class="form-grid">
+            <label>Preferred work mode<input name="workMode"></label>
+            <label>Reason for switching<input name="switchReason" maxlength="250"></label>
+          </div>
+          <details id="question-guide">
+            <summary>Add a screening question</summary>
+            <p class="muted">Choose a suggested question or type the exact question from a form. Only enter answers you have verified.</p>
+            <div class="form-grid">
+              <label>Question<input id="question-label" list="question-examples" autocomplete="off" maxlength="250"></label>
+              <datalist id="question-examples"></datalist>
+              <label>Your answer<input id="question-value" autocomplete="off" maxlength="1000"></label>
+            </div>
+            <button class="secondary" type="button" id="append-answer">Add to answers below</button>
+          </details>
+          <label>Additional answers for an interactive fill, one exact question and answer per line
+            <textarea name="answerBank" rows="4" maxlength="4000" placeholder="What interests you about this field? = Your own answer"></textarea>
+          </label>
+          <p class="muted">Use “ = ” between question and answer. Review screening answers yourself. Keep sensitive information and consent decisions out of this list.</p>
           <button type="submit">Save profile</button>
         </form>
     </section>
@@ -165,8 +224,19 @@
         <summary id="preferences-heading">Job-search preferences</summary>
         <p class="muted">Set locations and skills for browser matching. Your assistant prompt also includes pay, experience and other preferences.</p>
         <p id="skill-changes" class="muted"></p>
+        <details id="role-guide">
+          <summary>Explore role and skill suggestions</summary>
+          <p class="muted">Choose a starting point or type any role below. Review suggestions before saving. Your existing entries stay in place.</p>
+          <label>Role suggestions<select id="suggested-role" class="status-select"></select></label>
+          <p class="muted" id="suggested-skills"></p>
+          <button type="button" class="secondary" id="append-role">Add role and suggested skills</button>
+        </details>
         <form id="search-preferences">
           <div class="form-grid">
+            <label>Days to wait after rejection<input name="cooldownDays" type="number" min="0" max="365"></label>
+            <label>Match weights, total 100<input name="weights" maxlength="28" aria-describedby="weight-help"></label>
+            <label>Preferred companies<input name="preferredCompanies" maxlength="200" placeholder="Comma-separated names"></label>
+            <label>Excluded companies<input name="excludedCompanies" maxlength="200" placeholder="Comma-separated names"></label>
             <label>Role and skills<input name="role" maxlength="200"></label>
             <label>Experience range<input name="experience" maxlength="200"></label>
             <label>Preferred skills (ranking)<input name="skills" maxlength="200"></label>
@@ -176,6 +246,9 @@
             <label>Minimum relocation budget (₹ LPA)<input name="relocationMin" type="number" step="any" min="0.01"></label>
             <label>Compensation target<input name="compensation" maxlength="200"></label>
           </div>
+          <button type="button" class="secondary" id="use-profile-targets" hidden>Use saved expected CTC and joining date</button>
+          <p class="muted" id="weight-help">Use six comma-separated weights for skills, role, experience, pay, location and freshness, in that order.</p>
+          <label><input type="checkbox" name="excludeCurrent"> Exclude my current employer from the autofill profile</label>
           <label><input type="checkbox" name="includeUnlisted" checked> Include jobs with undisclosed pay</label>
           <button type="submit">Save search preferences</button>
         </form>
@@ -194,7 +267,7 @@
         <p id="overlap-warning" class="source-warning" hidden>Both a conversation and a Library feed are connected. Reuse one task if they cover the same search.</p>
         <label id="reopen-setting" hidden><input type="checkbox" id="auto-reopen"> Reopen a missing results tab in the background</label>
         <p id="reopen-help" class="muted" hidden></p>
-        <button type="button" id="search-now" aria-expanded="false" aria-controls="guided-search">Search now</button>
+        <button type="button" id="search-now" aria-expanded="false" aria-controls="guided-search">Prepare one-time search</button>
         <div id="guided-search" hidden>
           <p>Review this one-time prompt, copy it and paste it into a chat with your résumé or skills summary. Choose the model in the chat before sending. Your schedule stays unchanged.</p>
           <textarea readonly id="once-prompt" rows="5" aria-label="One-time job search prompt"></textarea>
@@ -273,7 +346,14 @@
       </div>
       <div class="source-panel">
         <h3>Browser employer boards <span id="board-state" class="source-tag"></span></h3>
-        <p class="muted">Matches résumé keywords on six public boards at 12:30 PM and 6 PM local time while your browser runs. No AI usage.</p>
+        <p class="muted">Matches résumé keywords on selected public boards at 12:30 PM and 6 PM local time while your browser runs. No AI usage.</p>
+        <details><summary>Choose employer boards</summary>
+          <form id="boards"><label>Provider, board ID and company name
+            <textarea id="board-config" required rows="7" maxlength="4000" spellcheck="false"></textarea>
+          </label>
+          <p>Use greenhouse, lever, ashby or smartrecruiters, followed by the public board ID and display name. For example, <code>lever example Example Corp</code>. Use one line per company.</p>
+          <button>Save boards</button> <button type="button" class="secondary" id="board-defaults">Show defaults</button></form>
+        </details>
         <p id="board-status" role="status"></p>
         <button id="board-toggle" type="button" class="secondary" hidden></button>
       </div>
@@ -290,7 +370,7 @@
         <label>Reasoning effort<select class="status-select" name="effort"><option value="high">High</option><option value="medium">Medium</option><option value="default">Provider default</option></select></label>
         </div>
         <p class="muted" id="chain"></p>
-        <label>Daily times in IST<input required name="times" value="12:30, 18:00"></label>
+        <label>Time zone<input name="timeZone" required></label><label>Daily times<input required name="times" value="12:30, 18:00"></label>
         <label>Search criteria (sent to the CLI, omit secrets)<textarea name="brief" required maxlength="4000" rows="5" placeholder="Describe the roles, locations and skills to search for."></textarea></label>
         <label><input type="checkbox" name="enabled"> Run daily on this computer</label>
         <button type="submit">Save local schedule</button>
@@ -299,7 +379,7 @@
       </details>
       <p class="source-warning" id="cli-warning" hidden role="status"></p>
       <h3>Imports</h3>
-      <p class="muted">Checks all connected sources every three minutes while your browser runs. Sync now checks for results without starting a search.</p>
+      <p class="muted">Checks all connected sources every 3–12 minutes while your browser runs. Sync now checks for results without starting a search.</p>
       <div id="saved-import"></div>
       <label class="import-mode" id="import-setting"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
       <div class="row-actions" id="sync-actions">
@@ -315,10 +395,22 @@
       <h3>Employer approvals</h3>
       <p id="employer-count" class="muted"></p>
       <button id="revoke-employers" type="button" class="secondary" hidden>Clear employer approvals</button>
-      <h3>Queued autofill</h3>
-      <p id="queued-autofill-description" class="muted">Fill saved answers on matching jobs from the queue after one browser permission.</p>
+      <h3>Automatic opening and alerts</h3>
+        <form id="limits">
+          <div class="form-grid">
+            <label>Tabs per sync<input name="tabLimit" type="number" min="1" max="3" required></label>
+            <label>Daily automatic attempts (0 for no cap)<input name="dailyLimit" type="number" min="0" max="100" required></label>
+            <label>Open from (local time)<input name="startTime" type="time"></label>
+            <label>Open until<input name="endTime" type="time"></label>
+          </div>
+          <label><input type="checkbox" name="notify"> Notify me about strong matches, failed applications and reminders</label>
+          <button>Save limits and alerts</button>
+        </form>
+        <h3>Queued autofill</h3>
+      <p id="queued-autofill-description" class="muted">Allow individual sites in a queued job’s details. The optional global switch applies to all HTTPS sites.</p>
       <button id="queued-autofill" type="button" class="secondary" aria-describedby="queued-autofill-description" aria-pressed="false">Enable queued autofill</button>
 
+      <div id="allowed-sites"></div>
       <h3>Data processing</h3>
       <p id="consent-description" class="muted">Allow the extension to check a clear consent box for processing your résumé or personal data for a queued application. Other agreements need review.</p>
       <button id="resume-consent" type="button" class="secondary" aria-describedby="consent-description" aria-pressed="false">Allow application data-processing consent</button>
@@ -332,7 +424,7 @@
       <p class="muted">Export jobs and activity as JSON without your profile or PDF.</p>
       <button id="export" type="button" class="secondary">Export tracker</button>
       <h3>Encrypted backup and restore</h3>
-      <p class="muted">Move your profile, résumé and application history with a passphrase-protected file. Keep the file and passphrase separately.</p>
+      <p class="muted">Move your profile, search preferences, PDF versions and application history with a passphrase-protected file. Keep the file and passphrase separately.</p>
       <label for="backup-passphrase">Backup passphrase</label>
       <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="10" maxlength="128" aria-describedby="backup-hint">
       <p id="backup-hint" class="muted">Use at least 10 characters. Enter the same passphrase when restoring.</p>
