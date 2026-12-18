@@ -13,11 +13,30 @@
       <span class="brand" aria-hidden="true">JA</span>
       <span class="brand-name">Job Apply Assistant</span>
       <button id="global-pause" type="button" class="secondary">Pause searches and imports</button>
-      <button id="export" type="button" class="secondary">Export tracker</button>
     </div>
   </header>
 
+  <div class="workspace">
+  <nav id="views" aria-label="Tracker sections" hidden>
+    <span>Workspace</span>
+    <a href="#applications">Applications</a>
+    <a href="#history">Activity</a>
+    <a href="#add">Add jobs</a>
+    <span>Settings</span>
+    <a href="#autofill">Autofill profile</a>
+    <a href="#sources">Job sources</a>
+    <a href="#permissions">Permissions</a>
+    <a href="#backup">Backup &amp; export</a>
+  </nav>
   <main class="page">
+    <p id="message" class="message" role="status" hidden></p>
+    <section class="card settings" id="setup-panel" aria-labelledby="setup-heading" hidden>
+      <h2 id="setup-heading">Set up your job search</h2>
+      <p>Upload a text-based PDF to match jobs on public employer boards daily at 12:30 PM and 6 PM in your browser’s local time.</p>
+      <div id="setup-resume"></div>
+      <div id="setup-connections"></div>
+    </section>
+    <div data-view="applications" hidden>
     <section class="section-heading">
       <div>
         <h1>Applications</h1>
@@ -26,14 +45,6 @@
       <button id="next" type="button">Open next application</button>
     </section>
 
-    <p id="message" class="message" role="status" hidden></p>
-
-    <section class="card settings" id="setup-panel" aria-labelledby="setup-heading" hidden>
-      <h2 id="setup-heading">Set up your job search</h2>
-      <p>Upload a text-based PDF to match jobs on public employer boards daily at 12:30 PM and 6 PM in your browser’s local time.</p>
-      <div id="setup-resume"></div>
-      <div id="setup-connections"></div>
-    </section>
     <section class="card tracker" aria-label="Application tracker">
       <div id="filters" class="filters" aria-label="Filter applications">
         <button type="button" class="filter" data-status="Queued" aria-pressed="true">Queue</button>
@@ -46,7 +57,8 @@
       <div id="jobs"></div>
     </section>
 
-    <section class="card sync-card" aria-labelledby="activity-heading">
+    </div>
+    <section data-view="history" hidden class="card sync-card" aria-labelledby="activity-heading">
       <div class="activity-heading">
         <div>
           <h2 id="activity-heading">Application activity</h2>
@@ -72,11 +84,11 @@
       <div id="activity"></div>
     </section>
 
-    <div class="settings-grid">
-      <section class="card settings">
+    <section data-view="autofill" hidden class="card settings">
         <h2>Autofill profile</h2>
         <p class="muted">Save the answers you want to use on application forms in this browser.</p>
         <form id="profile">
+          <h3>Contact details</h3>
           <div class="form-grid">
             <label>First name<input name="firstName" autocomplete="off"></label>
             <label>Last name<input name="lastName" autocomplete="off"></label>
@@ -84,6 +96,9 @@
             <label>Phone<input name="phone" type="tel" autocomplete="off"></label>
             <label>City<input name="city"></label>
             <label>Country<input name="country"></label>
+          </div>
+          <h3>Work &amp; availability</h3>
+          <div class="form-grid">
             <label>Current employer<input name="employer"></label>
             <label>Current role<input name="currentTitle"></label>
             <label>Total work experience (years)<input name="experienceYears" type="number" min="0" step="any"></label>
@@ -92,6 +107,9 @@
             <label>Earliest joining date<input name="joiningDate" type="date"></label>
             <label>Current annual CTC (LPA)<input name="currentCtcLpa" type="number" min="0" step="any"></label>
             <label>Expected annual CTC (LPA)<input name="expectedCtcLpa" type="number" min="0" step="any"></label>
+          </div>
+          <h3>Online profiles</h3>
+          <div class="form-grid">
             <label>LinkedIn URL<input name="linkedin" type="url"></label>
             <label>Portfolio URL<input name="portfolio" type="url"></label>
             <label>GitHub URL<input name="github" type="url"></label>
@@ -109,8 +127,8 @@
             <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
           </div>
         </div>
-      </section>
-      <section class="card settings">
+    </section>
+    <section data-view="add" hidden class="card settings">
         <h2>Add a batch</h2>
         <p class="muted">Paste the job search’s JSON block, TSV, or a tracker backup. Matching requisitions keep their existing status.</p>
         <form id="import">
@@ -131,10 +149,9 @@
             <button type="submit">Add job</button>
           </form>
         </details>
-      </section>
-    </div>
+    </section>
 
-    <section class="card settings sync-card" aria-labelledby="sync-heading">
+    <section data-view="sources" hidden class="card settings sync-card" aria-labelledby="sync-heading">
       <h2 id="sync-heading">Job sources</h2>
       <details id="manage-connections" hidden>
         <summary>Manage connections</summary>
@@ -185,8 +202,8 @@
           <button type="button" id="finish-setup">Finish setup</button>
         </div>
       </details>
-      <label><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
-      <details id="search-review">
+      <label class="import-mode"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
+      <details id="search-review" open>
         <summary>Job-search preferences</summary>
         <p id="skill-changes" class="muted"></p>
         <form id="search-preferences">
@@ -214,22 +231,30 @@
         <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
       </div>
       <p id="sync-status" class="muted" role="status"></p>
-      <p id="employer-count" class="muted"></p>
-      <button id="revoke-employers" type="button" class="secondary" hidden>Clear employer approvals</button>
-      <p id="queued-autofill-description" class="muted">Fill saved answers on matching jobs from the queue after one browser permission.</p>
-      <button id="queued-autofill" type="button" class="secondary" aria-describedby="queued-autofill-description" aria-pressed="false">Enable queued autofill</button>
     </section>
 
-    <section class="card settings sync-card" aria-labelledby="privacy-heading">
-      <h2 id="privacy-heading">Application consent</h2>
+    <section data-view="permissions" hidden class="card settings sync-card" aria-labelledby="privacy-heading">
+      <h2 id="privacy-heading">Application permissions</h2>
+      <h3>Employer approvals</h3>
+      <p id="employer-count" class="muted"></p>
+      <button id="revoke-employers" type="button" class="secondary" hidden>Clear employer approvals</button>
+      <h3>Queued autofill</h3>
+      <p id="queued-autofill-description" class="muted">Fill saved answers on matching jobs from the queue after one browser permission.</p>
+      <button id="queued-autofill" type="button" class="secondary" aria-describedby="queued-autofill-description" aria-pressed="false">Enable queued autofill</button>
+
+      <h3>Data processing</h3>
       <p id="consent-description" class="muted">Allow the extension to check a clear consent box for processing your résumé or personal data for a queued application. Other agreements need review.</p>
       <button id="resume-consent" type="button" class="secondary" aria-describedby="consent-description" aria-pressed="false">Allow application data-processing consent</button>
+      <h3>Résumé attachment</h3>
       <p id="auto-attach-description" class="muted">Attach your saved PDF on supported queued applications. Some employer sites upload files as soon as they are attached. Final submission uses separate employer approval.</p>
       <button id="auto-attach" type="button" class="secondary" aria-describedby="auto-attach-description" aria-pressed="false">Enable automatic résumé attachment</button>
     </section>
 
-    <details class="card settings sync-card">
-      <summary>Back up or move to another install</summary>
+    <section data-view="backup" hidden class="card settings sync-card">
+      <h2>Backup &amp; export</h2>
+      <p class="muted">Export jobs and activity as JSON without your profile or PDF.</p>
+      <button id="export" type="button" class="secondary">Export tracker</button>
+      <h3>Encrypted backup and restore</h3>
       <p class="muted">Move your profile, résumé and application history with a passphrase-protected file. Keep the file and passphrase separately.</p>
       <label for="backup-passphrase">Backup passphrase</label>
       <input id="backup-passphrase" type="password" autocomplete="new-password" minlength="10" maxlength="128" aria-describedby="backup-hint">
@@ -240,8 +265,8 @@
         <input id="backup-file" type="file" accept=".ja-backup,application/json">
         <button id="restore-backup" type="button" class="secondary">Restore backup</button>
       </div>
-    </details>
-
+    </section>
   </main>
+  </div>
 </body>
 </html>

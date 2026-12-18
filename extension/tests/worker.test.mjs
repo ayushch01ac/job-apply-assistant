@@ -52,11 +52,11 @@ test("a queued role becomes applied only after matching evidence from the correc
           const attached = Boolean(options.args[2]);
           return [{result: {filled: 3, review: attached ? [] : ["Upload résumé", "Personal data consent"], attached}}];
         }
-        if (options.args?.length === 4 && typeof options.args[3] === "boolean") {
+        if (options.args?.length === 4 && String(options.func).includes("submitStandard")) {
           standardSubmits.push(options.args);
           return [{result: {clicked: true}}];
         }
-        if (options.args?.length === 5 && typeof options.args[3] === "boolean") {
+        if (String(options.func).includes("fillKnown") || String(options.func).includes("fillStep")) {
           return [{result: {filled: 2, review: [], attached: Boolean(options.args[2])}}];
         }
         if (options.args?.length === 5 && typeof options.args[3] === "string") {
@@ -339,6 +339,63 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await send({type: "disconnectBridge"})).sync.enabled, true);
   assert.deepEqual(await send({type: "syncFeed"}), {added: 1, opened: 0});
   const savedChatJob = await get("web-01");
+  const manualTab = await chrome.tabs.create({url: chatJob.url, active: true});
+  const manual = await send({type: "popupState", tabId: manualTab.id});
+  assert.equal(manual.supported, true);
+  assert.equal(manual.canSubmit, false);
+  const received = [];
+  const originalScript = chrome.scripting.executeScript;
+  chrome.scripting.executeScript = async ({args, func}) => {
+    if (!String(func).includes("fillStep")) return [];
+    received.push(args[2]);
+    return [{result: {filled: 1, attached: Boolean(args[2]), review: []}}];
+  };
+  for (const attach of [false, true]) {
+    const action = {type: "fillTab", fill: true, attach, tabId: manualTab.id, expectedUrl: chatJob.url};
+    assert.equal((await send(action)).filled, 1);
+    assert.ok((await send({...action, expectedUrl: chatJob.url + "/other"})).blocked);
+  }
+  assert.equal(received[0], null);
+  assert.equal(received[1].name, "Resume.pdf");
+  // A manual feed item can run interactively, never from scheduled imports.
+  const approved = {type: "runApplication", tabId: manualTab.id, approvedJob: savedChatJob.id,
+    approvedOrigin: manual.origin, approvedUrl: chatJob.url, digest: manual.digest, attach: true};
+  assert.equal(manual.canFlow, true);
+  assert.match((await send({...approved, digest: "old"})).blocked, /Profile or PDF changed/);
+  const actions = [];
+  let scenario = "redirect";
+  chrome.scripting.executeScript = async ({args, func}) => {
+    if (String(func).includes("prepareStep")) {
+      const seen = args[4];
+      assert.equal(args[1].name, "Resume.pdf");
+      if (scenario === "changed") await chrome.storage.local.set({profile: {firstName: "Different"}});
+      return [{result: seen.length
+        ? {signature: "finish", kind: "submit", identity: [], attached: true, filled: 0}
+        : {signature: "contact", kind: "next", identity: ["email", "fullName"], filled: 2}}];
+    }
+    if (String(func).includes("clickStep")) {
+      actions.push(args[4].kind);
+      if (scenario === "redirect") manualTab.url = "https://other.example/apply";
+      return [{result: {clicked: true}}];
+    }
+    return [];
+  };
+  assert.match((await send(approved)).blocked, /destination/);
+  manualTab.url = chatJob.url;
+  scenario = "changed";
+  assert.match((await send(approved)).blocked, /Profile or PDF changed/);
+  assert.deepEqual(actions, ["next"]);
+  scenario = "complete";
+  approved.digest = (await send({type: "popupState", tabId: manualTab.id})).digest;
+  assert.equal((await send(approved)).submitted, true);
+  assert.equal((await get("web-01")).status, "Needs review");
+  assert.ok((await send(approved)).blocked);
+  assert.deepEqual(actions, ["next", "next", "submit"]);
+  const key = "application:" + manualTab.id;
+  const awaiting = (await chrome.storage.session.get(key))[key];
+  await send({type: "confirmed", token: awaiting.token}, {tab: manualTab, frameId: 0, url: manualTab.url});
+  assert.equal((await get("web-01")).status, "Applied");
+  chrome.scripting.executeScript = originalScript;
   await send({type: "jobStatus", jobId: savedChatJob.id, status: "Applied"});
   assert.deepEqual(await send({type: "syncFeed"}), {added: 0, opened: 0});
   assert.equal((await get("web-01")).status, "Applied");

@@ -37,3 +37,16 @@ test("priority cities and disclosed relocation budgets filter board results befo
   });
   assert.deepEqual(result.jobs.map(job => job.url.slice(-1)), ["5", "6", "1", "4"]);
 });
+
+test("Java backend preferences rank stack matches and screen out unrelated roles and hard minimums", async () => {
+  const rows = [["Backend Engineer", ""], ["Software Engineer II", "Java Spring Boot"],
+    ["Software Engineer", "Java, 6+ years of experience"], ["Frontend Software Engineer", "Java"],
+    ["SDE II", "Spring Boot"], ["Backend QA", "Java"], ["Platform Engineer", "Python"]];
+  const fetcher = async url => ({ok: true, json: async () => ({jobs: url.includes("/gitlab/") ? rows.map(([title, content], i) => ({
+    title, content, id: i + 1, absolute_url: "https://example.org/" + i
+  })) : []})});
+  const result = await findResumeJobs(resumeTerms("Java Software Engineer"), fetcher, [], {
+    role: "Java Backend Engineer, SDE II", skills: "Spring Boot", experience: "target 3+ years"
+  });
+  assert.deepEqual(result.jobs.map(job => job.title), ["Software Engineer II", "SDE II", "Backend Engineer"]);
+});

@@ -82,6 +82,8 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
   const prefs = normalizeSearchPreferences(values);
   const preferred = new Set(resumeTerms([prefs.role, prefs.skills].join(" ")));
   const keywords = new Set(terms);
+  const javaBackend = preferred.has("java") && preferred.has("backend");
+  const target = Number(prefs.experience.match(/target\s+(\d+)\+?\s+years?/i)?.[1]);
   const known = new Set(tracked.flatMap(job => [job.url, job.company + "/" + job.requisition]));
   const results = await Promise.allSettled(Object.entries(boards).map(async ([token, company]) => {
     const response = await fetcher("https://boards-api.greenhouse.io/v1/boards/" + token + "/jobs?content=true", {
@@ -95,6 +97,17 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
       const tier = locationTier(row.location?.name || "", prefs, disclosedLpa(row.content));
       if (tier < 0) return [];
       let score = titleScore(row.title, keywords) + titleScore(row.title, preferred);
+      if (javaBackend) {
+        const title = words(row.title).join(" ");
+        if (/\b(intern|internship|staff|principal|director|manager|frontend|mobile|android|ios|qa|sdet|test|support)\b/.test(title)) return [];
+        const body = String(row.content ?? "").replace(/&lt;.*?&gt;|<[^>]*>/gi, " ");
+        const minimum = body.match(/\b(\d+)\s*(?:\+|[-–]\s*\d+)?\s*years? (?:of )?(?:relevant |professional |industry |software development )*experience\b/i);
+        if (target && Number(minimum?.[1]) > target) return [];
+        const stack = /\b(java|jvm|spring boot)\b/i.test(title + " " + body);
+        const backend = /\b(backend|microservices|server side|apis?)\b/.test(title);
+        if (!backend && !(stack && /\b(software|sde|developer|platform|java|jvm)\b/.test(title))) return [];
+        score += (stack ? 8 : 0) + (backend ? 4 : 0) + (/\bii\b/.test(title) ? 2 : 0);
+      }
       if (score < 2) return [];
       const description = new Set(words(String(row.content ?? "")));
       for (const term of preferred) if (description.has(term)) score++;

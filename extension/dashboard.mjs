@@ -84,7 +84,7 @@ function jobRow(job) {
   const body = element("div");
   body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition].filter(Boolean).join(" · "), "muted"));
   body.append(listingLink(job));
-  if (job.applicationMethod === "manual") body.append(element("p", "Manual application · update the status after applying.", "muted"));
+  if (job.applicationMethod === "manual") body.append(element("p", "Open the form and use the extension after signing in.", "muted"));
   if (job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
   if (job.appliedDate || job.evidence) {
     const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
@@ -226,11 +226,15 @@ function render() {
   find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
   find("export").disabled = jobs.length === 0;
   renderActivity();
+  for (const button of find("filters").querySelectorAll("[data-status]")) {
+    const status = button.dataset.status;
+    button.dataset.count = counts[status] ?? jobs.length;
+  }
   const list = find("jobs");
   const visible = filter === "All" ? jobs : jobs.filter(job => job.status === filter);
   list.replaceChildren(...visible.map(jobRow));
   if (!visible.length) {
-    const message = filter === "Queued" ? "Your queue is empty. Import the next shortlist or add a job below." : "No applications in this view.";
+    const message = filter === "Queued" ? "Your queue is empty. Use Add jobs to import a shortlist or enter a listing." : "No applications in this view.";
     list.append(element("p", message, "empty muted"));
   }
 }
@@ -303,8 +307,26 @@ function setupView(provider) {
 }
 
 let setupComplete = false;
+function showSection() {
+  const sections = [...document.querySelectorAll("[data-view]")];
+  const selected = sections.find(section => section.dataset.view === location.hash.slice(1)) ?? sections[0];
+  find("views").hidden = !setupComplete;
+  for (const section of sections) section.hidden = !setupComplete || section !== selected;
+  for (const link of find("views").querySelectorAll("a")) {
+    if (link.hash === "#" + selected.dataset.view) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+}
+window.addEventListener("hashchange", () => {
+  find("message").hidden = true;
+  showSection();
+  window.scrollTo(0, 0);
+});
+
 function renderSetup(setup) {
   setupComplete = setup.complete;
+  showSection();
+  find("review-search").hidden = !setupComplete;
   find("setup-panel").hidden = setupComplete;
   find("manage-connections").hidden = !setupComplete;
   const controls = find("connection-controls");
@@ -382,6 +404,8 @@ find("confirm-update").addEventListener("click", run(async () => {
   find("confirm-update").hidden = true;
 }));
 function openSearchReview() {
+  if (location.hash !== "#sources") history.pushState(null, "", "#sources");
+  showSection();
   find("search-review").open = true;
   find("search-preferences").elements.role.focus();
 }

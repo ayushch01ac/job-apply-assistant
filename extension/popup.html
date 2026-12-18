@@ -18,9 +18,21 @@
   <div class="popup-actions">
     <button id="fill" type="button" disabled>Fill saved answers</button>
     <button id="attach" type="button" class="secondary" disabled>Fill and attach saved PDF</button>
+    <button id="flow" type="button" hidden>Fill, continue &amp; submit…</button>
     <button id="track" type="button" class="secondary" disabled>Watch for confirmation only</button>
   </div>
   <button id="review-submit" type="button" class="secondary" hidden>Review submission approval</button>
+  <dialog id="flow-approval">
+    <h2>Apply to this role</h2>
+    <p id="flow-destination"></p>
+    <p>Use saved answers, including pay when requested in LPA. Click Next and Review, then Submit once if the answers and destination are verified. Some sites save each step immediately.</p>
+    <label><input type="checkbox" id="flow-pdf"> Attach my saved PDF when requested</label>
+    <p id="flow-consent" hidden>Application data-processing consent is enabled in Permissions.</p>
+    <div class="popup-actions">
+      <button type="button" id="approve-flow">Approve this application</button>
+      <button type="button" id="cancel-flow" class="secondary">Cancel</button>
+    </div>
+  </dialog>
   <dialog id="approval">
     <h2>Authorize application</h2>
     <p id="destination"></p>

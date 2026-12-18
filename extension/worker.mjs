@@ -1,3 +1,4 @@
+import {flowDestination, runSteps} from "./flow.mjs";
 import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
 import {conversationUrl, readWebChat} from "./web-chat.mjs";
 import {normalizeSearchPreferences} from "./search.mjs";
@@ -175,7 +176,10 @@ function submitDestination(job, url) {
 
 function tabJob(jobs, saved, url) {
   if (saved) return jobs.find(job => job.id === saved.jobId);
-  return jobs.find(job => exactPage(job, url));
+  const exact = jobs.find(job => exactPage(job, url));
+  if (exact) return exact;
+  const matches = jobs.filter(job => flowDestination(job, url));
+  return matches.length === 1 ? matches[0] : undefined;
 }
 
 async function allowEmployer(message) {
@@ -564,21 +568,131 @@ async function changeState(message) {
   }
 }
 
+function pendingAttempt(job) {
+  return job?.runs?.some(run =>
+    ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started"].some(code => run.events.some(event => event.code === code)) &&
+    ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started", "confirmation_timeout", "confirmation_origin_changed", "tab_closed"].includes(lastEvent(run)?.code));
+}
+
+const activeFlows = new Set();
+
+async function runApplication(message) {
+  const {tabId, approvedUrl, approvedJob, digest, attach} = message;
+  let runId, jobId, watch;
+  const finish = async result => {
+    if (result.blocked && runId) {
+      await serial(() => pauseRun(jobId, runId, "validation", result.code || "flow_review", result.blocked, {fields: result.review}));
+    }
+    return result;
+  };
+
+  async function verify(start = false) {
+    const {jobs, profile, resume} = await getState();
+    const tab = await chrome.tabs.get(tabId);
+    const url = webUrl(tab.url);
+    const saved = await contextFor(tabId);
+    const job = tabJob(jobs, saved, url);
+    if (!reviewable(job) || job.id !== approvedJob || !flowDestination(job, url) || saved?.submitRequested ||
+        (start && (url.href !== approvedUrl || message.approvedOrigin !== url.origin)) ||
+        (!start && (job.id !== jobId || saved?.runId !== runId)) || pendingAttempt(job)) {
+      throw new Error("Check the queued role and destination or verify an earlier submission before continuing.");
+    }
+    if (digest !== await profileDigest(profile, resume) || (attach && !resume)) throw new Error("Profile or PDF changed. Approve this application again.");
+    const consent = message.allowConsent && (await preferences()).resumeConsent === true;
+    return {job, tab, url, profile, pdf: attach ? resume : null, consent: Boolean(consent)};
+  }
+
+  try {
+    await serial(async () => {
+      const {job} = await verify(true);
+      if (activeFlows.has(job.id)) throw new Error("This application is already running.");
+      jobId = job.id;
+      activeFlows.add(jobId);
+      runId = await startRun(jobId, "Approved", "authorization", "flow_approved", "Approved a multi-step application for this role.", {status: "Needs review"});
+      await saveContext(tabId, {jobId, runId});
+    });
+    const target = {tabId};
+    const prepare = (seen, step) => serial(async () => {
+      const {tab, url, profile, pdf, consent} = await verify();
+      if (tab.status === "loading") return {waiting: true};
+      await chrome.scripting.executeScript({target, files: ["content.js"]});
+      const [response] = await chrome.scripting.executeScript({
+        target, func: (...args) => globalThis.jobApplyForms.prepareStep(...args),
+        args: [profile, pdf, consent, url.href, seen]
+      });
+      const result = response?.result;
+      if (!result) throw new Error("Unable to inspect the current application step.");
+      if (!result.waiting && !result.blocked) {
+        await logRun(jobId, runId, "autofill", "Running", "step_filled",
+          `Step ${step} · ${result.filled} fields filled.${result.attached ? " PDF verified." : ""}${result.consentChecked ? " Data processing consent checked." : ""}`);
+      }
+      return {...result, url: url.href, attachApproved: attach};
+    });
+
+    const click = (prepared, step) => serial(async () => {
+      const {url, profile, pdf, consent} = await verify();
+      if (url.href !== prepared.url) throw new Error("The page changed. Review the new destination.");
+      const final = prepared.kind === "submit";
+      if (final) {
+        watch = {jobId, runId, token: crypto.randomUUID(), platform: standardPlatform, origin: url.origin,
+          standardUrl: url.href, submitRequested: true, didSubmit: false};
+        await saveContext(tabId, watch);
+        await installWatch(tabId, watch, false);
+        await logRun(jobId, runId, "submission", "Awaiting confirmation", "submission_started", "Checking the final application before submission.");
+      }
+      let response;
+      try {
+        [response] = await chrome.scripting.executeScript({
+          target, func: (...args) => globalThis.jobApplyForms.clickStep(...args),
+          args: [profile, pdf, consent, url.href, prepared, watch?.token ?? ""]
+        });
+      } catch {
+        // A navigation may destroy the old page before it returns. Do not retry a click.
+      }
+      const action = response?.result;
+      if (!action && final) {
+        await logRun(jobId, runId, "submission", "Awaiting confirmation", "submission_result_unknown", "Submission outcome unknown. Check the employer receipt.");
+        return {uncertain: true};
+      }
+      if (action && !action.clicked) {
+        await saveContext(tabId, {jobId, runId});
+        return action;
+      }
+      if (final) {
+        await saveContext(tabId, {...watch, didSubmit: true});
+        await noteSubmission(watch, "automatic");
+      } else {
+        await logRun(jobId, runId, "form", "Running", "step_advanced", `Step ${step} · waiting for the next page.`);
+      }
+      return {clicked: true};
+    });
+    return await finish(await runSteps(prepare, click));
+  } catch (error) {
+    if (watch && (await contextFor(tabId))?.submitRequested) return {reason: "Check the employer page for confirmation. Do not retry yet."};
+    return await finish({blocked: error.message || "Application stopped. Check this tab."});
+  } finally {
+    if (jobId) activeFlows.delete(jobId);
+  }
+}
+
 async function popupState(tabId) {
-  const [{jobs, resume}, tab, saved] = await Promise.all([
+  const [{jobs, profile, resume}, tab, saved] = await Promise.all([
     getState(), chrome.tabs.get(tabId), contextFor(tabId)
   ]);
   const url = webUrl(tab.url);
   const platform = portal(tab.url) || standardPlatform;
   const job = tabJob(jobs, saved, url);
   return {
-    platform: job?.applicationMethod === "email" ? "Apply by email" : job?.applicationMethod === "manual" ? "Manual application" : platform, supported: Boolean(url) && !job?.applicationMethod, resumeName: resume?.name ?? "",
+    platform: job?.applicationMethod === "email" ? "Apply by email" : job?.applicationMethod === "manual" ? "Manual application" : platform, supported: Boolean(url) && job?.applicationMethod !== "email", resumeName: resume?.name ?? "",
     confirmationSupported: platform !== standardPlatform || exactPage(job, url),
-    canSubmit: reviewable(job) && Boolean(resume) && submitDestination(job, url) && !saved?.submitRequested,
+    canFlow: Boolean(reviewable(job) && flowDestination(job, url) && !saved?.submitRequested && !pendingAttempt(job) && !activeFlows.has(job.id)),
+    digest: await profileDigest(profile, resume),
+    allowConsent: (await preferences()).resumeConsent === true,
+    canSubmit: reviewable(job) && !activeFlows.has(job.id) && !pendingAttempt(job) && Boolean(resume) && submitDestination(job, url) && !saved?.submitRequested,
     origin: url?.origin ?? "",
     applicationUrl: pageUrl(url),
     requisition: portalJobId(tab.url),
-    job: job ? {company: job.company, title: job.title, status: job.status} : null
+    job: job ? {id: job.id, company: job.company, title: job.title, status: job.status} : null
   };
 }
 
@@ -592,6 +706,7 @@ function compatibleJob(job, current) {
 }
 
 const resumeReasons = {
+  resume_ambiguous: "More than one résumé field was found. Select the file manually.",
   resume_field_not_found: "Brave found no accessible résumé input on this form.",
   resume_already_selected: "A résumé is already selected. Verify that file before submitting.",
   resume_pdf_not_accepted: "The résumé field does not accept PDF.",
@@ -607,12 +722,16 @@ async function fillTab(tabId, options) {
   const requisition = portalJobId(tab.url);
   if (!url) throw new Error("Open an employer application form.");
   const job = tabJob(jobs, existing, url);
-  if (job?.applicationMethod === "manual") return {blocked: "Apply on the listing and update its status in the tracker."};
+  if (activeFlows.has(job?.id)) return {blocked: "This application is already running."};
+  if (job?.applicationMethod === "manual" && (options.queuedUrl || options.runId)) return {blocked: "Open this form yourself to fill it."};
+  if (options.expectedUrl && options.expectedUrl !== url.href) return {blocked: "The application changed. Reopen the extension on the correct step."};
+  if (job && existing && (!compatibleJob(job, url) || (/^(?:.*\.)?(linkedin|naukri)\.com$/.test(url.hostname) && !flowDestination(job, url)))) return {blocked: "The tab changed employer or requisition. Open the correct application from the tracker."};
   if (job?.applicationMethod === "email") return {blocked: "Use the email recipient in the hiring invitation."};
   const settings = await preferences();
   const trustedApplication = reviewable(job) && exactPage(job, url);
-  const autoAttach = Boolean(options.fill && !options.attach && resume && settings.autoAttachResume && trustedApplication);
+  const autoAttach = Boolean(options.queuedUrl && options.fill && !options.attach && resume && settings.autoAttachResume && trustedApplication);
   const attachRequested = options.attach || autoAttach;
+  const interactive = options.fill && !options.queuedUrl && !options.submit;
   const standard = !knownPlatform || Boolean(options.queuedUrl) || autoAttach || (options.submit && knownPlatform !== "Keka");
   const platform = standard ? standardPlatform : knownPlatform;
   if (options.queuedUrl && (options.queuedUrl !== pageUrl(url) || !reviewable(job) || !await canAutofill(job, url))) {
@@ -623,9 +742,7 @@ async function fillTab(tabId, options) {
   if (existing?.submitRequested && !options.submit) {
     return {blocked: "A submission was already attempted. Check the employer page before retrying."};
   }
-  const pendingSubmission = standard && job?.runs?.some(run =>
-    ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started"].some(code => run.events.some(event => event.code === code)) &&
-    ["automatic_clicked", "manual_clicked", "submission_result_unknown", "submission_started", "confirmation_timeout", "confirmation_origin_changed", "tab_closed"].includes(lastEvent(run)?.code));
+  const pendingSubmission = standard && pendingAttempt(job);
   if ((options.submit || options.queuedUrl) && (existing?.submitRequested || pendingSubmission)) {
     if (options.runId) await pauseRun(job.id, options.runId, "confirmation", "previous_submission_unverified",
       "Check the employer page for the outcome of an earlier submission attempt.");
@@ -653,7 +770,16 @@ async function fillTab(tabId, options) {
     const target = {tabId};
     await chrome.scripting.executeScript({target, files: ["content.js"]});
     const resumeToAttach = attachRequested ? resume : null;
-    const [run] = standard ? await chrome.scripting.executeScript({
+    const [run] = interactive ? await chrome.scripting.executeScript({
+      target,
+      func: async (expectedUrl, profile, pdf, allowConsent) => {
+        const forms = globalThis.jobApplyForms;
+        await forms.waitForForm(forms.applicationStep);
+        if (location.href !== expectedUrl) return {blocked: "The selected page changed. Reopen the extension.", code: "requisition_or_origin_changed"};
+        return forms.fillStep(profile, pdf, allowConsent);
+      },
+      args: [pageUrl(url), profile, resumeToAttach, allowConsent]
+    }) : standard ? await chrome.scripting.executeScript({
       target,
       func: async (expectedUrl, profile, pdf, fillRequested, autoSubmit, allowConsent) => {
         if (fillRequested && location.href === expectedUrl) await globalThis.jobApplyForms.waitForForm();
@@ -681,6 +807,7 @@ async function fillTab(tabId, options) {
   if (!result) return stop("form", "form_result_missing", "The application form stopped responding.", {failed: true});
   if (result.blocked) return stop("form", result.code ?? "form_blocked", result.blocked);
 
+  if (attachRequested && !result.attached) result.attachmentMessage = resumeReasons[result.resumeIssue] ?? resumeReasons.resume_rejected;
   if (options.fill) {
     await update("autofill", "Running", "answers_filled", `Filled ${result.filled} saved fields.`, result.review);
   }
@@ -852,6 +979,10 @@ async function expireRuns(now = Date.now()) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const fromExtensionPage = !sender.tab || sender.url?.startsWith(chrome.runtime.getURL(""));
+  if (fromExtensionPage && message?.type === "runApplication") {
+    runApplication(message).then(result => respond({ok: true, result}), error => respond({ok: false, error: error.message}));
+    return true;
+  }
   serial(async () => {
     if (["confirmed", "submissionAttempt", "submissionProblem"].includes(message?.type)) return recordEvidence(message, sender);
     if (!fromExtensionPage) throw new Error("This action belongs in the extension dashboard.");

@@ -18,6 +18,9 @@ function controls(enabled) {
   find("track").hidden = state?.confirmationSupported === false;
   find("track").disabled = !enabled || !["Queued", "Needs review"].includes(state?.job?.status);
   find("review-submit").hidden = !state?.canSubmit;
+  find("review-submit").disabled = !enabled;
+  find("flow").hidden = !state?.canFlow;
+  find("flow").disabled = !enabled;
 }
 
 find("dashboard").addEventListener("click", () => chrome.runtime.openOptionsPage());
@@ -30,7 +33,7 @@ function showFill(outcome, action) {
   const status = [];
   if (action !== "track") status.push(`Filled ${outcome.filled} fields.`);
   if (outcome.consentChecked) status.push("Application data-processing consent checked.");
-  if (action === "attach") status.push(outcome.attached ? "PDF attached." : "Check the résumé field.");
+  if (action === "attach") status.push(outcome.attached ? "PDF attached." : outcome.attachmentMessage || "Check the résumé field.");
   if (outcome.review.length) status.push(`Needs review: ${outcome.review.join(", ")}.`);
   status.push(outcome.watching ? "Watching for employer confirmation." : "Record the submission in the tracker after you apply.");
   show(status.join(" "));
@@ -40,7 +43,7 @@ for (const id of ["fill", "attach", "track"]) {
   find(id).addEventListener("click", async () => {
     controls(false);
     try {
-      const outcome = await request("fillTab", {tabId: tab.id, fill: id !== "track", attach: id === "attach"});
+      const outcome = await request("fillTab", {tabId: tab.id, fill: id !== "track", attach: id === "attach", expectedUrl: state.applicationUrl});
       showFill(outcome, id);
     } catch (error) {
       show(error.message, true);
@@ -49,6 +52,33 @@ for (const id of ["fill", "attach", "track"]) {
     }
   });
 }
+
+find("flow").addEventListener("click", () => {
+  find("flow-destination").textContent = [state.job.company, state.job.title, state.requisition, state.origin].filter(Boolean).join(" · ");
+  find("flow-pdf").checked = false;
+  find("flow-pdf").disabled = !state.resumeName;
+  find("flow-consent").hidden = !state.allowConsent;
+  find("flow-approval").showModal();
+});
+find("cancel-flow").addEventListener("click", () => find("flow-approval").close());
+find("approve-flow").addEventListener("click", async () => {
+  find("flow-approval").close();
+  controls(false);
+  show("Checking application steps. You can follow progress in Activity.");
+  try {
+    const outcome = await request("runApplication", {
+      tabId: tab.id, approvedJob: state.job.id, approvedOrigin: state.origin, approvedUrl: state.applicationUrl,
+      digest: state.digest, attach: find("flow-pdf").checked, allowConsent: state.allowConsent
+    });
+    show([outcome.blocked || outcome.reason || "Submitted once. Waiting for the employer’s confirmation.",
+      ...(outcome.review ?? [])].join(" "), Boolean(outcome.blocked));
+    state = await request("popupState", {tabId: tab.id});
+  } catch (error) {
+    show(error.message, true);
+  } finally {
+    controls(state?.supported);
+  }
+});
 
 find("review-submit").addEventListener("click", () => {
   find("destination").textContent = [state.job.company, state.job.title, state.requisition, state.origin].filter(Boolean).join(" · ");

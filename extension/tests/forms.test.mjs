@@ -271,3 +271,16 @@ test("Keka auto-submit only clicks one fully verified form and stops at a declar
   assert.equal(context.jobApplyForms.submitKeka(profile, "410").clicked, true);
   assert.equal(clicks, 1);
 });
+
+test("recognizes Workday automation IDs, LinkedIn labels and mobile fields without guessing salary or skill years", () => {
+  const given = new Input("");
+  given.getAttribute = key => key === "data-automation-id" ? "legalNameSection_firstName" : null;
+  const family = new Input("Family Name *");
+  const phone = new Input("Mobile phone number (required)", {maxLength: 10});
+  const company = new Input("Enter your current company name");
+  const referral = new Input("Reference phone", {type: "tel"});
+  const fields = [given, family, phone, company, referral];
+  const result = forms(fields).fill({...fixtureProfile, phone: "+91 9876543210", employer: "Demo"}, null, true);
+  assert.equal(result.filled, 4);
+  assert.deepEqual(fields.map(field => field.value), ["Taylor", "Example", "9876543210", "Demo", ""]);
+});

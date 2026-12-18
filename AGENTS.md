@@ -10,6 +10,7 @@ This project helps a user discover jobs from their résumé and through their ex
 | Local PDF extraction and recurring employer-board matching | `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
 | Scheduled Library, loopback and browser-chat imports | `extension/feed.mjs`, `extension/web-chat.mjs` |
 | Sync and discovery alarms, setup completion, tab lifecycle, approvals and serialized tracker writes | `extension/worker.mjs` |
+| One-time multi-step runs, destination validation and step limits | `extension/flow.mjs`, `extension/worker.mjs`, `extension/content.js` |
 | Field recognition, résumé attachment, submission and receipt detection on a page | `extension/content.js` |
 | Attempts and activity history, encrypted backup and restore | `extension/runs.mjs`, `extension/backup.mjs` |
 | First-install setup, résumé handoff, saved listing links and toolbar controls | `extension/dashboard.*`, `extension/popup.*`, `extension/pause.mjs` |
@@ -36,5 +37,6 @@ For setup or scheduling changes, run `node --test extension/tests/discovery.test
 
 - Keep feed input to public job metadata. Preserve the versioned feed format and source-specific batch limits. Check duplicate imports against existing history and retain the user's status, attempts and applied date.
 - Route tracker mutations through the service worker's serialized event handling. Exercise retry and tab-navigation paths when changing application state.
+- Keep manual listings eligible for user-initiated filling only. Multi-step submission requires separate per-role approval. Check the profile, destination and previous attempts before each step. Never repeat an uncertain click. Test with `node --test extension/tests/flow.test.mjs extension/tests/forms.test.mjs extension/tests/worker.test.mjs`.
 - Keep site access, autofill, résumé upload, data-processing consent and employer submission approval distinct. Preserve destination checks and profile-change invalidation. Keep ambiguous fields and uncertain submissions available for human review. Record automatic success only on recognized employer confirmation.
 - Keep profile values, résumé files, tokens, actual feed IDs and tracker exports out of committed defaults, logs added for debugging, and test fixtures. Preserve compatibility with existing backups and keep approvals and pairing credentials out of restores.

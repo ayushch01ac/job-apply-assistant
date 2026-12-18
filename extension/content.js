@@ -2,19 +2,19 @@
   if (globalThis.jobApplyForms?.automaticResumeSupported) return;
 
   const rules = [
-    ["firstName", /^(?:legal |given )?(?:first name|given name|firstname|givenname)$/],
-    ["lastName", /^(?:legal )?(?:last name|family name|surname|lastname|familyname)$/],
+    ["firstName", /^(?:legal |given )?(?:first name|given name|first name given name|given name first name|firstname|givenname)$/],
+    ["lastName", /^(?:legal )?(?:last name|family name|last name surname|surname last name|surname|lastname|familyname)$/],
     ["fullName", /^(?:name|full name|fullname|legal name|candidate name|applicant name)$/],
-    ["email", /^(?:e mail|email|email id|email address|e mail address|personal email|emailaddress)$/],
-    ["phone", /^(?:phone|phone number|phone number input|phonenumber|phonenumberinput|mobile|mobile number|mobile phone|contact number|telephone|telephone number|cell phone)$/],
-    ["phoneCode", /^(?:(?:country|dial|dialing|calling|phone|telephone) code|country calling code|tel country code)$/],
-    ["city", /^(?:city|current city|city of residence|current location|currentcity)$/],
+    ["email", /^(?:e mail|email|email id|email address|primary email|email address input|e mail address|personal email|emailaddress)$/],
+    ["phone", /^(?:phone|phone number|phone number input|phonenumber|phonenumberinput|mobile|mobile number|mobile phone|mobile phone number|mobile no|phone no|contact no|contact number|telephone|telephone number|cell phone)$/],
+    ["phoneCode", /^(?:(?:country|dial|dialing|calling|phone|telephone) code|country calling code|phone country code|phone country region code|tel country code)$/],
+    ["city", /^(?:city|current city|town city|city town|city of residence|current location|currentcity)$/],
     ["country", /^(?:country|country of residence|country or territory|country region)$/],
     ["linkedin", /^linkedin(?: profile)?(?: url| link)?$/],
     ["portfolio", /^(?:personal (?:website|portfolio)|portfolio)(?: url| link| website)?$/],
     ["preferredLocation", /^preferred (?:work |job )?(?:location|city)$/],
     ["github", /^github(?: profile)?(?: url| link)?$/],
-    ["employer", /^(?:current employer|current company|current organization|current organisation)$/],
+    ["employer", /^(?:current employer|current company|current company name|current organization|current organisation)$/],
     ["currentTitle", /^(?:current job title|current title|current designation|current position|current role)$/],
     ["joiningDate", /^(?:earliest (?:available )?(?:joining|start) date|available start date|date available to start|when can you start|available to start on|joining date)$/]
   ];
@@ -55,15 +55,22 @@
       copy.querySelector("select")?.remove();
       return copy.textContent;
     });
-    return [...fieldLabels, ...aria,
+    const group = field.closest("[data-automation-id^=formField], .form-group, .jobs-easy-apply-form-element, .fb-dash-form-element, .formField");
+    const caption = group?.querySelector("label,legend")?.textContent;
+    const automation = field.getAttribute("data-automation-id");
+    const workdayName = {legalNameSection_firstName: "given name", legalNameSection_lastName: "family name",
+      phoneNumber: "phone", emailAddress: "email", addressSection_city: "city"}[automation];
+    const fileGroup = field.type === "file" && field.closest('[data-automation-id*="resume" i], [class*="resume-upload" i], [id*="resume-upload" i]');
+    return [...fieldLabels, ...aria, caption, fileGroup ? "resume" : "", typeof workdayName === "string" ? workdayName : "",
       field.getAttribute("aria-label"), field.getAttribute("placeholder"),
-      field.getAttribute("data-automation-id"), field.name, field.id]
-      .map(value => normalized(value?.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).replace(/^enter (?:your )?/, ""))
-      .flatMap(label => [label, label.replace(/^(?:candidate|applicant) (?!name$)/, "")]).filter(Boolean);
+      automation, field.getAttribute("data-testid"), field.name, field.id]
+      .map(value => normalized(value?.replace(/([a-z0-9])([A-Z])/g, "$1 $2")).replace(/^(?:please )?(?:enter |provide )?(?:your )?/, "")
+        .replace(/ (?:required|optional)$/, "").replace(/^(?:legal name section|contact information|personal information|form field|user|applicant|candidate) (?!name$)/, ""))
+      .filter(Boolean);
   }
 
   function keyFor(field, candidates) {
-    if (candidates.some(label => restricted.test(label))) return "";
+    if (candidates.some(label => restricted.test(label) || /\b(?:spouse|parent|referee|friend|previous employer|middle name|preferred name|next of kin|business email|work email)\b/.test(label))) return "";
     // Use the displayed question before generic field names for answers with units.
     const employment = employmentKey(candidates[0] ?? "");
     if (employment) return employment;
@@ -88,7 +95,7 @@
   }
 
   function availableControls() {
-    const container = document.querySelector("main") ?? document.body;
+    const container = document.body ?? document.querySelector("main");
     return [...container.querySelectorAll("h1,h2,h3,[role=heading],[role=alert],[role=status],[data-automation-id='pageTitle']")]
       .filter(visible).map(element => normalized(element.innerText ?? element.textContent));
   }
@@ -145,7 +152,12 @@
       }
       return /yyyy-mm-dd/i.test(field.placeholder) ? value : "";
     }
-    if (field.type === "number" && (key === "phone" || !/^\d+(?:\.\d+)?$/.test(value))) return "";
+    if (key === "phone" && (field.type === "number" || field.maxLength === 10)) {
+      const digits = value.replace(/[ ().-]/g, "");
+      if (normalized(profile.country) === "india" && /^\+91\d{10}$/.test(digits)) return digits.slice(3);
+      return /^\d{7,15}$/.test(digits) ? digits : "";
+    }
+    if (field.type === "number" && (!/^\d+(?:\.\d+)?$/.test(value))) return "";
     if (field instanceof HTMLSelectElement) {
       const unit = employmentUnits[key];
       if (unit) {
@@ -161,8 +173,8 @@
   }
 
   function emit(field) {
-    field.dispatchEvent(new Event("input", {bubbles: true}));
-    field.dispatchEvent(new Event("change", {bubbles: true}));
+    field.dispatchEvent(new Event("input", {bubbles: true, composed: true}));
+    field.dispatchEvent(new Event("change", {bubbles: true, composed: true}));
   }
 
   function put(field, value) {
@@ -174,6 +186,7 @@
 
   function attachResume(resumeFields, resume) {
     if (!resumeFields.length) return {attached: false, resumeIssue: "resume_field_not_found"};
+    if (resumeFields.length !== 1) return {attached: false, resumeIssue: "resume_ambiguous"};
     const blank = resumeFields.find(input => !input.files.length);
     if (!blank) {
       const matches = resumeFields.some(input => {
@@ -200,7 +213,7 @@
   function resumeInput(field) {
     const names = labels(field);
     return field.type === "file" && names.some(label => /\b(resume|cv)\b|^resumefile$/.test(label))
-      && !names.some(label => /cover|identity|degree/.test(label));
+      && !names.some(label => /cover|identity|degree|transcript|certificate|photo|passport/.test(label));
   }
 
   function fill(profile, resume, isApplicationPath = false, root = document) {
@@ -224,6 +237,10 @@
     const review = new Set();
     for (const {field, candidates, key} of named) {
       if (key === "phoneCode" || String(field.value).trim()) continue;
+      if (field.getAttribute("role") === "combobox" && !(field instanceof HTMLSelectElement)) {
+        if (field.required || field.getAttribute("aria-required") === "true") review.add(candidates[0] || "Required selection");
+        continue;
+      }
       if (key === "phone" && field.form) {
         const phone = phoneControls(field.form, profile);
         if (phone) {
@@ -250,7 +267,7 @@
         review.add(candidates[0] || "Unlabelled required field");
       }
     }
-    const resumeFields = resume ? fields.filter(resumeInput) : [];
+    const resumeFields = resume ? formResumeFields(root) : [];
     return {filled, ...(resume ? attachResume(resumeFields, resume) : {attached: false}), review: [...review].slice(0, 8)};
   }
 
@@ -281,11 +298,70 @@
     return forms.length === 1 ? forms[0] : null;
   }
 
-  async function waitForForm() {
-    if (standardForm()) return;
+  // A user-invoked fill can start midway through an application. Keep this
+  // detector separate from unattended filling and single-page submission.
+  function applicationStep(allowReview = false) {
+    const dialogs = [...document.querySelectorAll('[role="dialog"],dialog[open],.jobs-easy-apply-modal,.chatbot_Drawer')].filter(visible);
+    const top = dialogs.filter(item => !dialogs.some(other => item !== other && item.contains(other)));
+    if (top.length > 1) return null;
+    const scope = top[0] ?? document.querySelector("main") ?? document.body;
+    if (!scope) return null;
+    const forms = [...scope.querySelectorAll("form")].filter(visible);
+    const roots = forms.length ? forms : [scope];
+    const path = /\/(?:apply|applyjob|application|easy-apply)(?:\/|$)/i.test(location.pathname);
+    const heading = [...scope.querySelectorAll("h1,h2,h3,[role=heading],[data-automation-id=pageTitle]")]
+      .filter(visible).map(node => node.innerText).join(" ");
+    const matches = roots.filter(root => {
+      const fields = inputs(root);
+      const uploads = formResumeFields(root);
+      const keys = new Set(fields.map(field => keyFor(field, labels(field))).filter(Boolean));
+      const contact = ["firstName", "lastName", "fullName", "phone", "email"].filter(key => keys.has(key));
+      const hint = normalized([root.id, root.className, root.getAttribute("aria-label"), scope.getAttribute("aria-label"),
+        scope.className, heading].join(" ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " "));
+      if (/\b(newsletter|subscribe|sign in|log in|login|register|sign up|job alert|contact us|password reset)\b/.test(hint)) return false;
+      const marker = path || /\b(apply|application|easy apply|applying|job questions)\b/.test(hint)
+        || root.querySelector('[data-automation-id="bottom-navigation-next-button"],[data-easy-apply-next-button]');
+      const action = stepControl(root);
+      if (allowReview && /\breview\b/.test(hint) && action?.kind === "submit") return true;
+      if (allowReview && !marker && !uploads.length && !/application/i.test(action?.button.innerText || "")) return false;
+      if (uploads.length || contact.length >= 2 && (marker || keys.has("email") || keys.has("phone"))) return true;
+      return marker && (keys.size > 0 || fields.some(field => field.required)
+        || (allowReview && /\breview\b/.test(hint)));
+    });
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function stepIssue(root) {
+    if (!root) return {blocked: "Open one application step. For an embedded form, open the employer’s form directly.", code: "application_form_not_found"};
+    if (inputs(root).some(field => field.type === "password" || field.autocomplete === "one-time-code")) {
+      return {blocked: "Complete sign-in or verification before filling this step.", code: "sign_in_or_verification"};
+    }
+    const controls = [...root.querySelectorAll("[formaction]")];
+    if (!sameOriginAction(root) || controls.some(button => !sameOriginAction(root, button))) {
+      return {blocked: "The application form points to a different website.", code: "submit_origin_mismatch"};
+    }
+    return null;
+  }
+
+  function fillStep(profile, resume, allowConsent, root = applicationStep()) {
+    const issue = stepIssue(root);
+    if (issue) return issue;
+    const result = fill(profile, resume, true, root);
+    if (result.blocked) return result;
+    const consentChecked = consentFor(root, allowConsent);
+    const review = new Set(result.review);
+    for (const field of inputs(root)) {
+      if (field.validity?.valid === false || ((field.required || field.getAttribute("aria-required") === "true") &&
+          (field.type === "checkbox" ? !field.checked : !field.value))) review.add(labels(field)[0] || "Required answer");
+    }
+    return {...result, consentChecked, review: [...review].slice(0, 8)};
+  }
+
+  async function waitForForm(detect = standardForm) {
+    if (detect()) return;
     await new Promise(resolve => {
       const changes = new MutationObserver(() => {
-        if (standardForm()) finish();
+        if (detect()) finish();
       });
       const timeout = setTimeout(finish, 2000);
       function finish() {
@@ -321,7 +397,7 @@
 
   function sameOriginAction(form, button) {
     const action = button?.getAttribute("formaction") || form.getAttribute("action");
-    return !action || new URL(action, location.href).origin === location.origin;
+    return !action || new URL(action, document.baseURI || location.href).origin === location.origin;
   }
 
   function fillStandard(profile, resume, autoSubmit, allowConsent = false) {
@@ -357,6 +433,126 @@
     const form = standardForm();
     if (!form || !sameOriginAction(form, submitButton(form, true, true))) return result;
     return {...result, consentChecked: consentFor(form, true)};
+  }
+
+  function stepContainer(root) {
+    const dialog = root.closest('[role="dialog"],dialog[open],.jobs-easy-apply-modal');
+    if (dialog) return dialog;
+    const main = root.closest("main");
+    if (main?.querySelector('[data-automation-id="bottom-navigation-next-button"]') &&
+        main.querySelectorAll("form").length === 1) return main;
+    return root;
+  }
+
+  function stepControl(root) {
+    const container = stepContainer(root);
+    const matches = [];
+    for (const button of container.querySelectorAll('button,input[type="submit"],input[type="button"],[role="button"]')) {
+      if (!visible(button)) continue;
+      const label = normalized((button.innerText || button.value || button.getAttribute("aria-label") || "").replace(/\s+/g, " "));
+      const next = /^(?:next(?: step)?|continue|save (?:and )?continue|review(?: application| your application)?|continue to next step)$/.test(label);
+      const final = /^(?:submit(?: application| your application)?|send application|confirm and submit)$/.test(label);
+      if (next && /submit|send application/i.test(button.getAttribute("aria-label") || "")) return null;
+      if (next || final) matches.push({button, kind: next ? "next" : "submit"});
+    }
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  // Only keep a description of the controls for detecting repeated steps.
+  // Never send page text, typed answers or file contents back as a step ID.
+  function stepSignature(root) {
+    const fields = [...inputs(root), ...formResumeFields(root)];
+    const text = [stepControl(root)?.kind, ...fields.map(field => field.type + ":" + labels(field)[0])].join("|");
+    let hash = 0;
+    for (const c of text) hash = Math.imul(hash, 31) + c.charCodeAt(0) | 0;
+    return String(hash);
+  }
+
+  function flowCheck(root, profile, pdf, allowConsent) {
+    const issue = stepIssue(root);
+    if (issue) return issue;
+    const stop = (blocked, code = "flow_review") => ({blocked, code});
+    const area = stepContainer(root);
+    const control = stepControl(root);
+    if (!control) return stop("Find the next application step manually. There is no unique Next, Review or Submit button.");
+    const {button, kind} = control;
+    if (button.disabled || button.getAttribute("aria-disabled") === "true" || button.closest("a[href]") ||
+        (button.form && button.form !== root) || !sameOriginAction(root, button) ||
+        (button.getAttribute("formtarget") || root.getAttribute("target") || "_self").toLowerCase() !== "_self") {
+      return stop("The action is disabled or its target could not be verified.");
+    }
+    const method = button.getAttribute("formmethod") || root.getAttribute("method") || "";
+    const portalAction = /(^|\.)(linkedin\.com|naukri\.com|myworkdayjobs\.com)$/.test(location.hostname)
+      && button.type === "button" && !button.hasAttribute("formaction");
+    if ((kind === "submit" || button.type === "submit" && button.form) && !portalAction && method.toLowerCase() !== "post") {
+      return stop("Review this form because its submission method is unverified.");
+    }
+    const custom = '[aria-invalid="true"],[aria-busy="true"],[role="alert"]:not(:empty),[contenteditable="true"],[role=checkbox],[role=radio],[role=combobox]:not(select),[aria-required="true"]:not(input,textarea,select)';
+    if (verificationRequired(document) || [...area.querySelectorAll(custom)].some(visible)) {
+      return stop("Check verification, validation messages and custom fields before continuing.");
+    }
+    const consent = allowConsent && resumeConsentField(root);
+    let text = normalized(area.innerText.replace(/\s+/g, " "));
+    if (consent?.checked) text = text.replace(consentLabel(consent), "");
+    if (/\b(i agree|i certify|i acknowledge|i authorize|by (?:clicking|submitting|applying|continuing)|terms (?:of|and)|privacy policy|your consent|declaration)\b/.test(text)) {
+      return stop("An agreement or declaration needs your review.");
+    }
+    const identity = [];
+    const uploads = formResumeFields(root);
+    if (uploads.length > 1) return stop("Select the correct résumé field manually.");
+    const fields = new Set([...inputs(area), ...area.querySelectorAll('input[type=file],input[type=radio],input[type=checkbox],input[readonly],textarea[readonly]')]);
+    for (const field of fields) {
+      if (field === consent && field.checked) continue;
+      if (field.form && field.form !== root) return stop("A field belongs to a different form.");
+      if (["button", "submit", "reset"].includes(field.type)) continue;
+      if (field.type === "file") {
+        const saved = attachedFiles.get(field);
+        if (!pdf || !uploads.includes(field) || !saved || saved.file !== field.files[0] ||
+            saved.data !== pdf.data || saved.name !== pdf.name) return stop("The saved PDF could not be verified on this step.");
+        continue;
+      }
+      const key = keyFor(field, labels(field));
+      const expected = key && dataFor(field, key, profile);
+      if (["checkbox", "radio", "password"].includes(field.type) || field.validity?.valid === false ||
+          field.getAttribute("aria-invalid") === "true" || !expected || String(field.value).trim() !== expected) {
+        return stop("A selection, screening answer or existing value needs review.");
+      }
+      if (["firstName", "lastName", "fullName", "email"].includes(key)) identity.push(key);
+    }
+    return {kind, identity, attached: uploads.length === 1, signature: stepSignature(root)};
+  }
+
+  async function prepareStep(profile, pdf, allowConsent, expectedUrl, seen) {
+    const root = applicationStep(true);
+    if (!root || !stepControl(root)) return {waiting: true};
+    const signature = stepSignature(root);
+    if (seen.includes(signature)) return {waiting: true};
+    if (location.href !== expectedUrl) return {blocked: "The page changed during this step."};
+    if (verificationRequired(document)) return {blocked: "Complete verification before continuing."};
+    const result = fillStep(profile, pdf, allowConsent, root);
+    if (result.blocked) return result;
+    // Allow controlled components to re-render before checking retained answers.
+    await new Promise(resolve => setTimeout(resolve, 300));
+    if (location.href !== expectedUrl || root !== applicationStep(true) || signature !== stepSignature(root)) {
+      return {blocked: "The form changed while filling. Review the new fields."};
+    }
+    const checked = flowCheck(root, profile, pdf, allowConsent);
+    if (result.review.length) return {blocked: "Required answers need review.", review: result.review};
+    return {...checked, filled: result.filled, consentChecked: result.consentChecked};
+  }
+
+  function clickStep(profile, pdf, allowConsent, expectedUrl, prepared, token) {
+    if (location.href !== expectedUrl) return stopped("destination_changed", "The page changed before clicking.");
+    const root = applicationStep(true);
+    const current = flowCheck(root, profile, pdf, allowConsent);
+    if (current.blocked || current.signature !== prepared.signature || current.kind !== prepared.kind ||
+        current.attached !== prepared.attached || current.identity.join() !== prepared.identity.join()) {
+      return stopped("step_changed", current.blocked || "The application step changed. Review it before continuing.");
+    }
+    const {button} = stepControl(root);
+    if (current.kind === "submit") return token ? clickSubmit(button, token) : stopped("approval_required", "Approve submission first.");
+    button.click();
+    return {clicked: true};
   }
 
   function sendEvent(type, token, data = {}) {
@@ -541,5 +737,5 @@
     check();
   }
 
-  globalThis.jobApplyForms = {fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, automaticResumeSupported: true};
+  globalThis.jobApplyForms = {applicationStep, fillStep, prepareStep, clickStep, fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, automaticResumeSupported: true};
 })();

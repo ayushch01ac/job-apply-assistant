@@ -22,17 +22,17 @@ Find jobs from your résumé, keep the original listings in one queue, and track
 
 For automatic imports, keep the connected conversation open. The extension checks that exact page about every three minutes for JSON job shortlists produced with its prompt. Choose **Sync now** to check immediately. Enable **Import only** before connecting if you want to review every job in the queue first.
 
-The assistant runs the search when you send the prompt. If the account supports recurring searches, the prompt asks it to schedule two daily runs. Check the assistant’s confirmation. If a run delivers its result to a different conversation, connect that conversation or paste the JSON under **Add a batch**. For an on-demand account, ask for the next shortlist in the same conversation. The extension’s scheduled employer-board search also runs while the browser is running.
+The assistant runs the search when you send the prompt. If the account supports recurring searches, the prompt asks it to schedule two daily runs. Check the assistant’s confirmation. If a run delivers its result to a different conversation, connect that conversation or paste the JSON under **Add jobs**. For an on-demand account, ask for the next shortlist in the same conversation. The extension’s scheduled employer-board search also runs while the browser is running.
 
 You can finish browser-chat setup with just the résumé and paste replies manually. To change the connected tab later, use **Job sources → Manage connections**. Use **Disconnect conversation** to stop reading it.
 
 ## What runs after setup?
 
-- **Résumé search** runs after upload, then at **12:30 PM and 6:00 PM in your computer’s local time** while the browser is running. It matches English résumé terms against job titles at Cloudflare, Elastic, GitLab, MongoDB, Razorpay, and Stripe, adding up to twelve new listings per run. Matches can span locations and seniority levels.
+- **Résumé search** runs after upload, then at **12:30 PM and 6:00 PM in your computer’s local time** while the browser is running. It matches English résumé terms against job titles at Cloudflare, Elastic, GitLab, MongoDB, Razorpay, and Stripe, adding up to twelve new listings per run. Saved location preferences set the order. Java backend searches also rank descriptions for JVM stack matches and filter unrelated titles. Include wording such as `target 4+ years` in the experience field to exclude higher stated minimums.
 - **Assistant imports** check enabled sources about every three minutes while the browser is running. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
 - **Pause searches and imports** in the popup or tracker stops local discovery and feed imports. **Resume searches and imports** uses the saved settings. To pause a scheduled task running in your assistant account, use that assistant’s task controls.
 
-Assistant searches include LinkedIn Jobs, Naukri, Workday and other job boards. A verified opening with a sign-in step can be queued with `"applicationMethod":"manual"`. Choose **Apply manually**, then change its status to **Applied** after submitting. To update an existing provider-hosted search, copy the revised prompt under **Job sources → Manage connections** into the assistant that owns the schedule.
+Assistant searches include LinkedIn Jobs, Naukri, Workday and other job boards. A verified opening with a sign-in step can be queued with `"applicationMethod":"manual"`. Choose **Apply manually**, sign in and open the actual form. The toolbar can fill these listings on request. Scheduled imports never start applications for manual listings. Use **Job sources → Job-search preferences** to copy an update for the assistant that owns your schedule.
 
 ## Reopen a closed tab
 
@@ -40,7 +40,7 @@ Click **Visit listing** beside the job or in its expanded **Application activity
 
 ## Other ways to add jobs
 
-Use **Add a batch → Add one job** for an individual listing. For a regular chat, save your criteria under **Job sources → Job-search preferences**, then paste **Copy job-search prompt** into the assistant. Paste its JSON reply into **Add a batch** and click **Import jobs**. Matching requisitions retain their existing status.
+Use **Add jobs → Add one job** for an individual listing. For a regular chat, save your criteria under **Job sources → Job-search preferences**, then paste **Copy job-search prompt** into the assistant. Paste its JSON reply into **Add jobs** and click **Import jobs**. Matching requisitions retain their existing status.
 
 <details>
 <summary><strong>Connect an existing ChatGPT scheduled search</strong></summary>
@@ -82,15 +82,21 @@ If the desktop app cannot find Node, run `node -p "process.execPath"`. For the C
 
 </details>
 
+## Tracker navigation
+
+Use **Applications** to open a role or update its status, **Activity** for attempt history and **Add jobs** for single listings or pasted batches. **Autofill profile** holds the saved résumé and answers. **Job sources** manages connections and search preferences. Use **Permissions** for automation controls and **Backup & export** to move your data.
+
 ## Review an application
 
 - **Fill a form.** Save your details under **Autofill profile** and add or replace your résumé PDF there after setup. Optional answers include current and expected annual CTC in LPA, notice period in days, total work experience in years, preferred work location, and a portfolio URL. On a queued application page, open the extension and choose **Fill saved answers** or **Fill and attach saved PDF**. For email applications, choose **View invitation** in the tracker to find the recipient.
+- **Continue through several steps.** On a tracked application, choose **Fill, continue & submit…** and confirm the employer and role. Check the PDF option if you want to upload it. This approval is for one application. The extension looks for a single Next, Continue or Review button and verifies answers again before clicking. It handles up to ten steps, including the final Submit. Earlier steps may save information with the employer.
+- **When it pauses.** The extension checks the job URL, profile and PDF throughout the run. It pauses for changed or repeated steps, unsupported controls, unanswered questions, agreements and verification. Final submission requires a verified name and email, plus the saved PDF if requested. For custom widgets, embedded forms or redirects that cannot be matched to a job, finish manually. Check **Activity** before retrying.
 - **Choose what happens automatically.** Queued autofill, résumé attachment, and data-processing consent each have their own control. **Review submission approval** lets you authorize a submission and optionally remember that employer on that site. Use **Clear employer approvals** to revoke saved approvals.
-- **Check the outcome.** Expand **Application activity** to see what happened. Complete login, CAPTCHA, or unanswered screening questions on the employer’s site. A recognized employer receipt marks a job **Applied**. You can also record the outcome manually.
+- **Check the outcome.** Open **Activity** to see what happened. Complete login, CAPTCHA, or unanswered screening questions on the employer’s site. A recognized employer receipt marks a job **Applied**. You can also record the outcome manually.
 
 ### Improve a failed application step
 
-In **Application activity → Review application runs**, select the latest run, an earlier run, or all runs. Each scheduled sync groups the applications it opened. Manual attempts and older attempts appear individually. The report updates as confirmations arrive and counts how many attempts encountered each stop reason.
+In **Activity → Review application runs**, select the latest run, an earlier run, or all runs. Each scheduled sync groups the applications it opened. Manual attempts and older attempts appear individually. The report updates as confirmations arrive and counts how many attempts encountered each stop reason.
 
 Choose **Copy diagnostic report** and paste it into your coding assistant with this request: “Identify the repeated technical failure, add a synthetic regression test, and fix it while preserving employer approvals and manual screening decisions.” Reload the extension after a fix and compare the next run. For an uncertain submission, check the employer receipt before retrying.
 
@@ -98,7 +104,7 @@ Choose **Copy diagnostic report** and paste it into your coding assistant with t
 
 Your profile, résumé, and tracker history live in the browser profile where you installed the extension. To update, replace the files in the **same extension folder**, then click **Reload** on its card on the browser’s extensions page.
 
-To move to another computer or browser profile, use **Back up or move to another install → Export encrypted backup**, then **Restore backup** on the new install with the same passphrase. Reconnect sources and grant permissions there. **Export tracker** is the lighter option for job history and attempts only.
+To move to another computer or browser profile, use **Backup & export → Export encrypted backup**, then **Restore backup** on the new install with the same passphrase. Reconnect sources and grant permissions there. **Export tracker** is the lighter option for job history and attempts only.
 
 ## Development
 
