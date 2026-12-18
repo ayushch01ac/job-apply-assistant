@@ -16,6 +16,7 @@ function store() {
 test("a queued role becomes applied only after matching evidence from the correct tab", async () => {
   let onMessage;
   let onUpdated;
+  let onRemoved;
   let onAlarm;
   const standardFills = [];
   const standardSubmits = [];
@@ -43,7 +44,7 @@ test("a queued role becomes applied only after matching evidence from the correc
       async get(id) { return tabs.get(id); },
       async query() { return openTabs; },
       onUpdated: {addListener(listener) { onUpdated = listener; }},
-      onRemoved: {addListener() {}}
+      onRemoved: {addListener(listener) { onRemoved = listener; }}
     },
     scripting: {
       async executeScript(options) {
@@ -544,4 +545,21 @@ test("a queued role becomes applied only after matching evidence from the correc
   await send({type:"limits",values:{tabLimit:1,dailyLimit:4}});
   assert.equal((await send({type:"state"})).sync.dailyLimit,4);
   assert.equal(standardSubmits.length,beforeActions);
+
+  // A repaired requisition must reopen at its saved URL after the tracked tab closes.
+  const legacy = {company: "Fixture", title: "Engineer", requisition: "test-01"};
+  const listing = "https://jobs.example.org/fixture";
+  const repaired = (await send({type: "importJobs", batch: JSON.stringify([legacy])})).jobs.at(-1);
+  await send({type: "addListingUrl", jobId: repaired.id, url: listing});
+  const open = {type: "openJob", jobId: repaired.id};
+  await send(open);
+  const firstTab = tabs.size;
+  const trackedKey = "application:" + firstTab;
+  assert.deepEqual(createdTabs.at(-1), {url: listing, active: true});
+  assert.equal((await chrome.storage.session.get(trackedKey))[trackedKey].jobId, repaired.id);
+  onRemoved(firstTab);
+  await send(open);
+  assert.equal((await chrome.storage.session.get(trackedKey))[trackedKey], undefined);
+  assert.equal(tabs.size, firstTab + 1);
+  assert.deepEqual(createdTabs.at(-1), {url: listing, active: true});
 });

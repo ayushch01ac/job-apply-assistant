@@ -8,13 +8,14 @@ import {chromium} from "playwright";
 
 const dir=await mkdtemp(join(tmpdir(),"assistant-browser-"));
 const extension=join(dir,"extension");
+const listing="https://jobs.example.org/fixture";
 const errors=[];
 let context;
 try {
   await cp(new URL("../extension/",import.meta.url),extension,{recursive:true});
   const manifestPath=join(extension,"manifest.json");
   const manifest=JSON.parse(await readFile(manifestPath,"utf8"));
-  manifest.host_permissions.push("https://chatgpt.com/*");
+  manifest.host_permissions.push("https://chatgpt.com/*",new URL(listing).origin+"/*");
   await writeFile(manifestPath,JSON.stringify(manifest));
   context=await chromium.launchPersistentContext(join(dir,"profile"),{
     channel:"chromium",headless:true,ignoreDefaultArgs:["--disable-extensions"],
@@ -90,7 +91,6 @@ try {
   await page.reload();
   await page.click('a[href="#applications"]');
   await page.getByText("Add missing listing link",{exact:true}).click();
-  const listing="https://jobs.example.org/fixture";
   await page.fill('[aria-label="Original job listing URL"]',listing);
   await page.getByText("Save link",{exact:true}).click();
   await page.waitForSelector("#jobs a[href='"+listing+"']");
@@ -107,12 +107,30 @@ try {
   await page.waitForSelector('#global-pause[aria-pressed="true"]');
   await page.click("#global-pause");
   await page.waitForSelector('#global-pause[aria-pressed="false"]');
-  const open=async selector=>{
-    const [tab]=await Promise.all([context.waitForEvent("page"),page.click(selector)]);
-    await tab.waitForURL(listing);
-    await tab.close();
+  // The worker uses chrome.tabs.create, while Visit listing uses target="_blank".
+  // Check the new tab's destination without depending on the first Playwright
+  // page event or a network load from the synthetic employer.
+  const open=async (selector,tracked=false)=>{
+    console.log("Checking listing from",selector);
+    const jobId=tracked && await page.getAttribute("#jobs .job-row","data-id");
+    const before=await page.evaluate(async()=> (await chrome.tabs.query({})).map(tab=>tab.id));
+    await page.click(selector);
+    const match=await page.waitForFunction(async ({before,listing})=>{
+      const tabs=await chrome.tabs.query({});
+      return tabs.find(tab=>!before.includes(tab.id) && (tab.pendingUrl || tab.url)===listing)?.id;
+    },{before,listing},{polling:100});
+    const tabId=await match.jsonValue();
+    const key="application:"+tabId;
+    if (tracked) {
+      assert.ok(jobId);
+      await page.waitForFunction(async ({key,jobId})=>
+        (await chrome.storage.session.get(key))[key]?.jobId===jobId,{key,jobId},{polling:100});
+    }
+    await page.evaluate(id=>chrome.tabs.remove(id),tabId);
+    if (tracked) await page.waitForFunction(async key=>
+      !(await chrome.storage.session.get(key))[key],key,{polling:100});
   };
-  await open("#jobs .row-actions button:first-child");
+  await open("#jobs .row-actions button:first-child",true);
   await page.click('[data-status="All"]');
   await open('#jobs a[href="'+listing+'"]');
   await page.evaluate(async()=>{
