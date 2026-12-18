@@ -222,3 +222,17 @@ button.text-button:hover { text-decoration: underline; }
   #views span { display: none; }
   #views a { padding: 7px 9px; }
 }
+
+#setup-provider { display: block; width: 100%; margin-top: 5px; padding: 9px; border: 1px solid var(--border); border-radius: 7px; }
+#connection-controls > label, #setup-guide, #setup-ready { width: 100%; margin: 0; }
+#setup-guide, #setup-ready { font-size: 14px; }
+#setup-ready { color: var(--green); font-weight: 600; }
+#setup-panel #resume-controls { margin-top: 8px; }
+#setup-connections { margin-top: 16px; border-top: 1px solid var(--border); }
+#profile-resume { margin-bottom: 20px; }
+#connection-controls h3 { margin: 8px 0 0; }
+#schedule-help, #schedule-check p { margin: 0; font-size: 14px; }
+#schedule-check { padding: 14px; background: var(--mint); border-radius: 8px; }
+#schedule-check p { margin-top: 6px; }
+#setup-import .import-mode { margin: 0; }
+#setup-import:empty, #saved-import:empty { display: none; }

@@ -11,9 +11,10 @@ export function conversationUrl(value) {
   return url;
 }
 
-export function webSearchPrompt(criteria, timezone, update = false) {
+export function webSearchPrompt(criteria, timezone, update = false, recurring = false) {
   const task = !timezone ? "Run this job search now using the résumé or skills summary in this conversation."
     : update ? "Use the updated résumé and preferences for future searches in this conversation. Update the existing schedule if you created one."
+      : recurring ? `Create or update a recurring job search. Reuse any existing job-search task and avoid duplicate runs. Run now and repeat it daily at 12:30 PM and 6 PM in ${timezone}. If necessary create one daily task per time. Save the matching criteria in the task. Return the shortlist in this conversation when possible. Confirm the next runs, timezone and results location. If scheduling is unavailable, say so explicitly. A one-time search is insufficient.`
       : `Run this job search now. If your account supports scheduled searches, repeat it daily at 12:30 PM and 6 PM in ${timezone}. Post each shortlist in this conversation when possible. Confirm whether you scheduled it and where future results will appear. Otherwise run it again when I ask.`;
   return [task, criteria,
     `In each reply put the verified listings in one fenced JSON code block with format "${chatFormat}", publishedAt (the current ISO timestamp with timezone) and a jobs array of up to twelve items. Return an empty jobs array when there are no matches. Include only company, title, location, requisition, url and applicable applicationMethod in each item. Keep résumé text and personal data out of the JSON. Do not send messages or submit applications.`

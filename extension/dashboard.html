@@ -6,6 +6,7 @@
   <title>Job Apply Assistant</title>
   <link rel="stylesheet" href="ui.css">
   <script type="module" src="dashboard.mjs"></script>
+  <script type="module" src="daily.mjs"></script>
 </head>
 <body class="dashboard">
   <header class="topbar">
@@ -32,8 +33,11 @@
     <p id="message" class="message" role="status" hidden></p>
     <section class="card settings" id="setup-panel" aria-labelledby="setup-heading" hidden>
       <h2 id="setup-heading">Set up your job search</h2>
-      <p>Upload a text-based PDF to match jobs on public employer boards daily at 12:30 PM and 6 PM in your browser’s local time.</p>
+      <p>You need a ChatGPT or Claude account with recurring tasks. No terminal or local CLI is required.</p>
+      <h3>1. Upload your résumé</h3>
+      <p class="muted">Choose a selectable-text PDF up to 3 MB. Review optional preferences before copying your prompt.</p>
       <div id="setup-resume"></div>
+      <div id="setup-preferences"></div>
       <div id="setup-connections"></div>
     </section>
     <div data-view="applications" hidden>
@@ -86,6 +90,17 @@
 
     <section data-view="autofill" hidden class="card settings">
         <h2>Autofill profile</h2>
+        <div id="profile-resume">
+          <div class="resume-row" id="resume-controls">
+            <label id="resume-upload-label" for="resume">Upload résumé PDF</label>
+            <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
+            <p id="resume-label" class="muted">No PDF saved.</p>
+            <p id="discovery-status" role="status"></p>
+            <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
+            <button type="button" id="review-search" class="secondary">Review and update job search</button>
+            <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
+          </div>
+        </div>
         <p class="muted">Save the answers you want to use on application forms in this browser.</p>
         <form id="profile">
           <h3>Contact details</h3>
@@ -116,17 +131,6 @@
           </div>
           <button type="submit">Save profile</button>
         </form>
-        <div id="profile-resume">
-          <div class="resume-row" id="resume-controls">
-            <label id="resume-upload-label" for="resume">Upload résumé PDF</label>
-            <input id="resume" type="file" accept=".pdf,application/pdf" aria-describedby="resume-label">
-            <p id="resume-label" class="muted">No PDF saved.</p>
-            <p id="discovery-status" role="status"></p>
-            <button id="toggle-discovery" type="button" class="secondary" hidden>Pause résumé search</button>
-            <button type="button" id="review-search" class="secondary">Review and update job search</button>
-            <button id="remove-resume" type="button" class="secondary" hidden>Remove PDF</button>
-          </div>
-        </div>
     </section>
     <section data-view="add" hidden class="card settings">
         <h2>Add a batch</h2>
@@ -153,28 +157,42 @@
 
     <section data-view="sources" hidden class="card settings sync-card" aria-labelledby="sync-heading">
       <h2 id="sync-heading">Job sources</h2>
+      <p id="source-summary" class="muted"></p>
+      <div class="row-actions">
+        <a href="#autofill">Update résumé and answers</a>
+        <button type="button" class="secondary" id="edit-search">Edit search preferences</button>
+      </div>
       <details id="manage-connections" hidden>
         <summary>Manage connections</summary>
         <div id="connection-controls">
-          <label>Choose your assistant
+          <h3 id="setup-step">2. Schedule your search</h3>
+          <label>Search method
             <select id="setup-provider">
-              <option value="web">Signed-in browser chat (ChatGPT, Claude or another assistant)</option>
-              <option value="chatgpt">ChatGPT scheduled search with Library feed</option>
-              <option value="claude">Claude Desktop</option>
-              <option value="mcp">Other desktop assistant with local MCP support</option>
-              <option value="local">Browser search only</option>
+              <option value="chatgpt-web">ChatGPT · scheduled conversation</option>
+              <option value="claude-web">Claude · scheduled task</option>
+              <option value="chatgpt">ChatGPT · scheduled Library feed</option>
+              <optgroup id="extra-sources" label="Additional sources" hidden disabled>
+                <option value="web">Signed-in browser chat (any assistant)</option>
+                <option value="local">Browser employer boards</option>
+                <option value="claude">Claude Desktop · local bridge</option>
+                <option value="mcp">Other desktop assistant · local bridge</option>
+              </optgroup>
             </select>
           </label>
           <p id="setup-guide"></p>
+          <p class="muted" id="schedule-help"></p>
           <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
           <textarea id="setup-copy-fallback" aria-label="Setup text to copy into your assistant" readonly hidden></textarea>
           <a id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
-          <a id="open-claude" href="https://claude.ai/new" target="_blank" rel="noopener noreferrer" hidden>Open Claude</a>
+          <a id="open-claude" href="https://claude.ai/scheduled-task" target="_blank" rel="noopener noreferrer" hidden>Open Claude</a>
+          <a id="schedule-docs" target="_blank" rel="noopener noreferrer">Scheduling instructions</a>
+          <h3 id="connect-step">3. Connect your results</h3>
+          <div id="setup-import"></div>
           <div id="web-source" hidden>
             <form id="connect-chat">
-              <label for="chat-url">Job-search conversation URL (optional)</label>
+              <label for="chat-url">Job-search conversation URL</label>
               <input id="chat-url" type="url" autocomplete="off" placeholder="Paste the address from the chat tab" required>
-              <p class="muted">Connect this conversation to import its formatted replies while the tab is open. You can also paste a reply under Add a batch.</p>
+              <p class="muted">Connect this conversation to import its formatted replies while the tab is open. You can also paste a reply under Add jobs.</p>
               <button type="submit">Connect conversation</button>
               <button id="disconnect-chat" type="button" class="secondary" hidden>Disconnect conversation</button>
               <a id="reopen-chat" target="_blank" rel="noopener noreferrer" hidden>Open connected conversation</a>
@@ -190,8 +208,8 @@
             </form>
           </details>
           <details id="desktop-source" open>
-            <summary>ChatGPT Desktop or Claude Desktop <span id="bridge-state" class="muted"></span></summary>
-            <p class="muted">Start the local bridge with <code>npm start</code>, then use Job Apply Queue from your signed-in desktop assistant.</p>
+            <summary>Local bridge <span id="bridge-state" class="muted"></span></summary>
+            <p class="muted">For desktop integration or CLI model fallback only. With Node.js 22+, run <code>npm start</code> in the project folder and paste the token below. Keep the terminal open. Stop any daily CLI schedule before disconnecting.</p>
             <form id="pair-bridge">
               <label for="pairing-token">Local pairing token</label>
               <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
@@ -199,12 +217,19 @@
             </form>
             <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect local bridge</button>
           </details>
+          <div id="schedule-check">
+            <label><input type="checkbox" id="schedule-confirmed"> I checked Scheduled and confirmed my recurring job search is active with a next run.</label>
+            <p class="muted">The extension checks your connection. Only you can verify the schedule in your account. If Scheduled is unavailable, try the other provider.</p>
+          </div>
+          <p id="setup-ready" class="muted" role="status"></p>
           <button type="button" id="finish-setup">Finish setup</button>
         </div>
       </details>
-      <label class="import-mode"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
+      <div id="saved-import"></div>
+      <label class="import-mode" id="import-setting"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
       <details id="search-review" open>
-        <summary>Job-search preferences</summary>
+        <summary id="preferences-heading">Job-search preferences</summary>
+        <p class="muted">Set locations and skills for browser matching. Your assistant prompt also includes pay, experience and other preferences.</p>
         <p id="skill-changes" class="muted"></p>
         <form id="search-preferences">
           <div class="form-grid">
@@ -220,17 +245,39 @@
           <label><input type="checkbox" name="includeUnlisted" checked> Include jobs with undisclosed pay</label>
           <button type="submit">Save search preferences</button>
         </form>
+        <div id="assistant-updates">
         <p id="update-status" role="status"></p>
         <button type="button" id="copy-update">Copy update for existing task</button>
         <textarea id="update-fallback" aria-label="Task update to copy" readonly hidden></textarea>
         <button type="button" class="secondary" id="confirm-update" hidden>My assistant confirmed the update</button>
+        </div>
       </details>
-      <div class="row-actions">
+      <div class="row-actions" id="sync-actions">
         <button type="button" id="sync-toggle" hidden>Pause imports</button>
         <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>
         <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
       </div>
       <p id="sync-status" class="muted" role="status"></p>
+      <details id="daily-search">
+        <summary>Advanced · Daily search model</summary>
+        <p class="muted">Requires the paired bridge and a signed-in CLI. This runs separately from hosted tasks and can use your plan limits or paid credits. Pause overlapping schedules before enabling. Pausing imports or disconnecting the bridge does not stop this schedule. To stop it, uncheck Run daily and save before disconnecting.</p>
+        <button type="button" class="secondary" id="manage-bridge">Manage local bridge</button>
+        <form>
+        <div class="form-grid">
+        <label>Provider<select class="status-select" name="provider"><option value="codex">ChatGPT via Codex</option><option value="claude">Claude Code</option></select></label>
+        <label>Preferred model<input name="model" list="model-choices" required maxlength="80"></label>
+        <datalist id="model-choices"></datalist>
+        <label>Fallback model IDs, strongest first (optional)<input name="backups" placeholder="Up to four, comma-separated"></label>
+        <label>Reasoning effort<select class="status-select" name="effort"><option value="high">High</option><option value="medium">Medium</option><option value="default">Provider default</option></select></label>
+        </div>
+        <p class="muted" id="chain"></p>
+        <label>Daily times in IST<input required name="times" value="12:30, 18:00"></label>
+        <label>Search criteria (sent to the CLI, omit secrets)<textarea name="brief" required maxlength="4000" rows="5" placeholder="Describe the roles, locations and skills to search for."></textarea></label>
+        <label><input type="checkbox" name="enabled"> Run daily on this computer</label>
+        <button type="submit">Save local schedule</button>
+        <button type="button" class="secondary">Refresh settings and last run</button>
+        </form><p role="status"></p>
+      </details>
     </section>
 
     <section data-view="permissions" hidden class="card settings sync-card" aria-labelledby="privacy-heading">

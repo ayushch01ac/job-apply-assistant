@@ -56,3 +56,19 @@ test("only the opted-in conversation can supply bounded, recent public job rows"
   access = false;
   await assert.rejects(readWebChat(href), /grant site access/);
 });
+
+test("recurring onboarding requests a real schedule and validates the provider link", async () => {
+  const {scheduledConversation} = await import("../schedule.mjs");
+  const prompt = webSearchPrompt("example", "Asia/Kolkata", false, true);
+  assert.match(prompt, /12:30 PM and 6 PM in Asia\/Kolkata/);
+  assert.match(prompt, /avoid duplicate runs/);
+  assert.match(prompt, /Confirm the next runs/);
+  assert.ok(prompt.includes(chatFormat));
+  assert.ok(scheduledConversation("claude-web", "https://claude.ai/scheduled-task/example"));
+  assert.ok(scheduledConversation("chatgpt-web", "https://chatgpt.com/g/example/c/example"));
+  for (const url of ["https://chatgpt.com/", "https://chatgpt.com.evil.example/c/demo", "https://claude.ai/chat/demo",
+    "http://chatgpt.com/c/demo", "https://chatgpt.com/tasks", "https://chatgpt.com:8080/c/demo"]) {
+    assert.equal(scheduledConversation("chatgpt-web", url), false);
+  }
+  assert.equal(scheduledConversation("claude-web", "https://claude.ai/scheduled-task"), false);
+});

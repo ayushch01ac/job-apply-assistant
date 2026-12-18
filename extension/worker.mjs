@@ -1,3 +1,4 @@
+import {initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {flowDestination, runSteps} from "./flow.mjs";
 import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
 import {conversationUrl, readWebChat} from "./web-chat.mjs";
@@ -382,13 +383,9 @@ async function changeState(message) {
       const state = await publicState();
       const stored = await chrome.storage.local.get(["setup", "searchPreferences"]);
       let setup = stored.setup;
-      if (!setup) {
-        // Older installs can already have a working search without a wizard completion record.
-        const {discovery} = await chrome.storage.local.get("discovery");
-        const {libraryFeedId, chatUrl, paired} = state.sync;
-        const localSearch = state.resumeName && discovery?.terms?.length;
-        const provider = libraryFeedId ? "chatgpt" : paired ? "mcp" : localSearch && !chatUrl ? "local" : "web";
-        setup = {provider, complete: Boolean(state.resumeName && (libraryFeedId || paired || chatUrl || localSearch))};
+      if (!setup?.complete && !recurringSources.includes(setup?.provider)) {
+        // A résumé, pairing or old import alone cannot establish a recurring task.
+        setup = {provider: initialProvider(state.sync), complete: false};
         await chrome.storage.local.set({setup});
       }
       return {...state, setup, searchPreferences: stored.searchPreferences};
@@ -436,6 +433,10 @@ async function changeState(message) {
     }
     case "connectWebChat": {
       const url = conversationUrl(message.url);
+      const {setup} = await chrome.storage.local.get("setup");
+      if (!setup?.complete && !scheduledConversation(setup?.provider, url.href)) {
+        throw new Error("Paste the selected assistant’s job-search conversation link.");
+      }
       if (!await chrome.permissions.contains({origins: [url.origin + "/*"]})) throw new Error("Grant access to the conversation site first.");
       await savePreferences({chatUrl: url.href, enabled: true, error: ""});
       await scheduleSync();
@@ -485,14 +486,39 @@ async function changeState(message) {
     }
     case "saveSetup": {
       const {provider, complete} = message;
-      if (!["web", "chatgpt", "claude", "mcp", "local"].includes(provider)) throw new Error("Select an assistant.");
+      const {setup, resume, searchRevision} = await chrome.storage.local.get(["setup", "resume", "searchRevision"]);
+      const first = !setup?.complete;
+      const recurring = recurringSources.includes(provider);
+      if (complete && !resume) throw new Error("Upload your résumé first.");
+      if (first && !recurring) throw new Error("Set up a recurring ChatGPT or Claude task first.");
+      if (!recurring && !["web", "claude", "mcp", "local"].includes(provider)) throw new Error("Select an assistant.");
+      if (!first && !complete) throw new Error("Reopen the tracker to edit completed settings.");
+      const next = {...setup, provider, complete: complete === true};
+      const changes = {setup: next};
       if (complete) {
-        if (!(await chrome.storage.local.get("resume")).resume) throw new Error("Upload your résumé first.");
-        if (provider === "chatgpt" && !(await preferences()).libraryFeedId) throw new Error("Connect your scheduled feed first.");
+        const sync = await preferences();
+        if (provider === "chatgpt" && !sync.libraryFeedId) throw new Error("Connect your scheduled feed first.");
         if (["claude", "mcp"].includes(provider) && !await pairingToken()) throw new Error("Pair your local bridge first.");
+        if (recurring) {
+          const feed = provider === "chatgpt";
+          if (!feed && !scheduledConversation(provider, sync.chatUrl)) throw new Error("Connect the selected assistant’s conversation first.");
+          const origin = feed ? libraryOrigin : new URL(sync.chatUrl).origin + "/*";
+          if (!await chrome.permissions.contains({origins: [origin]})) throw new Error("Reconnect the source to grant site access.");
+          if (message.scheduleConfirmed !== true || message.source !== (feed ? sync.libraryFeedId : sync.chatUrl)) {
+            throw new Error("Check the next run in Scheduled and confirm the connected task.");
+          }
+          if (!feed) {
+            const tabs = await chrome.tabs.query({url: origin});
+            if (!tabs.some(tab => tab.url === sync.chatUrl && !tab.discarded)) {
+              throw new Error("Open the connected conversation in this browser profile, then try again.");
+            }
+          }
+          next.confirmedProvider = provider;
+          if (first && searchRevision) changes.confirmedSearchRevision = searchRevision;
+        }
       }
-      await chrome.storage.local.set({setup: {provider, complete: complete === true}});
-      return {};
+      await chrome.storage.local.set(changes);
+      return next;
     }
     case "setSync": {
       const {chatUrl, libraryFeedId} = await preferences();

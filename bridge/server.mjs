@@ -1,3 +1,4 @@
+import {scheduler} from "./search.mjs";
 import {createServer} from "node:http";
 import {randomBytes, randomUUID, timingSafeEqual} from "node:crypto";
 import {isIP} from "node:net";
@@ -102,6 +103,7 @@ mkdirSync(dataDir, {recursive: true, mode: 0o700});
 const pairingToken = openToken();
 const token = Buffer.from(pairingToken, "hex");
 
+const daily = scheduler(dataDir, queueJobs);
 const server = createServer(async (request, response) => {
   const origin = request.headers.origin;
   const extensionOrigin = typeof origin === "string" && /^chrome-extension:\/\/[a-p]{32}$/.test(origin);
@@ -115,14 +117,21 @@ const server = createServer(async (request, response) => {
   if (request.headers.host !== bridgeHost + ":" + bridgePort || (origin && !extensionOrigin)) {
     return send(403, {error: "This bridge accepts local clients only."});
   }
-  if (request.url !== shortlistPath) return send(404, {error: "Unknown route."});
-  if (request.method === "OPTIONS" && extensionOrigin && request.headers["access-control-request-method"] === "GET") {
-    response.writeHead(204, {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": "GET",
-      "Access-Control-Allow-Headers": "Authorization", Vary: "Origin"});
+  const dailyRoute = request.url === "/v1/daily-search";
+  if (!dailyRoute && request.url !== shortlistPath) return send(404, {error: "Unknown route."});
+  if (request.method === "OPTIONS" && extensionOrigin && (request.headers["access-control-request-method"] === "GET" || (dailyRoute && request.headers["access-control-request-method"] === "POST"))) {
+    response.writeHead(204, {"Access-Control-Allow-Origin": origin, "Access-Control-Allow-Methods": dailyRoute ? "GET, POST" : "GET",
+      "Access-Control-Allow-Headers": "Authorization, Content-Type", Vary: "Origin"});
     return response.end();
   }
   if (!matchingToken(request.headers.authorization, token)) return send(401, {error: "Pairing token required."});
   try {
+    if (dailyRoute) {
+      if (request.method === "GET") return send(200, daily.read());
+      if (request.method === "POST" && extensionOrigin && request.headers["content-type"] === "application/json")
+        return send(200, daily.configure(await requestBody(request)));
+      return send(405, {error:"Use the paired tracker."});
+    }
     if (request.method === "GET") return send(200, {format, batches: readBatches()});
     if (request.method === "POST" && !origin) {
       if (request.headers["content-type"] !== "application/json") return send(415, {error: "Expected JSON."});
@@ -143,6 +152,9 @@ server.on("error", error => {
   process.exitCode = 1;
 });
 server.listen(bridgePort, bridgeHost, () => {
+  const check = () => daily.tick().catch(() => console.error("Could not save daily search state."));
+  setInterval(check, 30000).unref();
+  check();
   console.log("Job Apply Queue is running on this computer.");
   console.log("Pairing token (paste into the extension tracker): " + pairingToken);
 });

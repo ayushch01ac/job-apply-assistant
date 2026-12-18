@@ -1,3 +1,4 @@
+import {conversationSources, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {bindPause} from "./pause.mjs";
 import {readResumeText} from "./resume-text.mjs";
 import {resumeTerms} from "./resume-discovery.mjs";
@@ -25,6 +26,8 @@ let autofillAccess = false;
 let resumeConsent = false;
 let autoAttachResume = false;
 let bridgePaired = false;
+let connectedChat = "";
+let connectedFeed = "";
 let libraryAccess = false;
 
 function show(message, error = false) {
@@ -43,6 +46,7 @@ function run(action) {
     catch (error) { show(error.message, true); }
     finally {
       control.disabled = false;
+      if (control === find("finish-setup") || control === find("assistant-prompt")) updateReadiness();
       find("next").disabled = !jobs.some(job => ["Queued", "Needs review"].includes(job.status) && job.url);
       if (jobs.length === 0) find("export").disabled = true;
     }
@@ -250,7 +254,12 @@ function setSync(sync = {}) {
   bridgePaired = sync.paired ?? bridgePaired;
   libraryAccess = sync.libraryAccess ?? libraryAccess;
   autofillAccess = sync.autofillAccess ?? autofillAccess;
-  const hasLibrary = Boolean(sync.libraryFeedId);
+  if (connectedChat !== (sync.chatUrl || "") || connectedFeed !== (sync.libraryFeedId || "")) {
+    find("schedule-confirmed").checked = false;
+  }
+  connectedChat = sync.chatUrl || "";
+  connectedFeed = sync.libraryFeedId || "";
+  const hasLibrary = Boolean(connectedFeed);
   find("pair-bridge").hidden = bridgePaired;
   find("bridge-state").textContent = bridgePaired ? "· Connected" : "";
   find("library-state").textContent = hasLibrary ? (libraryAccess ? "· Connected" : "· Site access needed") : "";
@@ -273,6 +282,7 @@ function setSync(sync = {}) {
     ? timeLabel.format(new Date(sync.lastSync)) : "";
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
     : sync.chatUrl || bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
+  updateReadiness();
   find("sync-status").textContent = [summary, sync.error, ...(sync.skipped ?? [])].filter(Boolean).join(" ");
   resumeConsent = sync.resumeConsent === true;
   find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
@@ -286,27 +296,58 @@ function setSync(sync = {}) {
 }
 
 const guides = {
+  "chatgpt-web": "Copy the prompt below. Open ChatGPT and paste it in a dedicated chat. Approve the task, then check Scheduled for the next run. Connect the conversation that receives the results.",
+  "claude-web": "Copy the prompt below. Open Claude → Scheduled → New task → Create with Claude, or paste it into a new conversation. Review the times, click Schedule and check the next run. Connect the results conversation or task detail page.",
   web: "Open a dedicated chat in your signed-in assistant, copy the search prompt with your résumé text, and paste it there. Your assistant can run the search on demand or on a schedule if your account supports it.",
   chatgpt: "Paste the setup prompt into your signed-in ChatGPT account with scheduled tasks and Library access. Confirm the schedule there, then paste the returned private feed link below.",
   claude: "In a terminal in the project folder, run npm start. In a second terminal run npm run --silent claude-config. Merge its job-apply-queue entry into Claude Desktop’s Developer settings (mcpServers) and restart Claude. Pair below, then paste the prompt into your signed-in desktop assistant.",
   mcp: "Start npm start in the project folder. Run npm run --silent claude-config in another terminal for the local MCP server command and arguments. Register them in your signed-in assistant, enable queue_jobs, then pair below and paste the prompt there.",
-  local: "Your résumé starts the browser search. You can connect an assistant later."
+  local: "Your résumé starts matching on public employer boards at upload, then at 12:30 PM and 6 PM local time while the browser runs. Your existing assistant tasks continue independently."
 };
+
+function updateReadiness() {
+  const provider = find("setup-provider").value;
+  const recurring = recurringSources.includes(provider);
+  const missing = find("remove-resume").hidden ? "Upload your résumé to continue."
+    : !setupComplete && !recurring ? "Choose ChatGPT or Claude."
+    : provider === "chatgpt" && (!connectedFeed || !libraryAccess) ? "Connect your scheduled feed to continue."
+    : recurring && provider !== "chatgpt" && !scheduledConversation(provider, connectedChat) ? "Connect the selected assistant’s job-search conversation."
+    : recurring && !find("schedule-confirmed").checked ? "Verify the next run in Scheduled, then check the box above."
+    : ["claude", "mcp"].includes(provider) && !bridgePaired ? "Pair the local bridge to continue." : "";
+  find("setup-ready").textContent = missing || (setupComplete ? "Ready to save." : "Ready to finish setup.");
+  find("finish-setup").disabled = Boolean(missing);
+  find("assistant-prompt").disabled = find("remove-resume").hidden;
+}
 
 function setupView(provider) {
   find("setup-copy-fallback").hidden = true;
   find("setup-copy-fallback").value = "";
-  find("open-chatgpt").hidden = !["web", "chatgpt"].includes(provider);
-  find("open-claude").hidden = provider !== "web";
-  find("web-source").hidden = provider !== "web";
+  const recurring = recurringSources.includes(provider);
+  const claude = provider === "claude-web";
+  find("schedule-confirmed").checked = false;
+  find("schedule-check").hidden = !recurring;
+  find("schedule-docs").hidden = !recurring;
+  find("schedule-docs").href = claude
+    ? "https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork"
+    : "https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt";
+  find("schedule-help").hidden = !recurring;
+  find("schedule-help").textContent = "Daily at 12:30 PM and 6 PM (" + Intl.DateTimeFormat().resolvedOptions().timeZone +
+    "). The prompt includes résumé text. Review before sending. If you already have an active task, reuse it. If needed, schedule one daily task per time.";
+  find("open-chatgpt").hidden = !["web", "chatgpt", "chatgpt-web"].includes(provider);
+  find("open-claude").hidden = !claude && provider !== "web";
+  find("open-claude").href = claude ? "https://claude.ai/scheduled-task" : "https://claude.ai/new";
+  find("chat-url").placeholder = claude ? "https://claude.ai/chat/…" : provider === "chatgpt-web" ? "https://chatgpt.com/c/…" : "Paste the address from the chat tab";
+  find("web-source").hidden = !conversationSources.includes(provider);
   find("setup-provider").value = provider;
   find("setup-guide").textContent = guides[provider];
   find("assistant-prompt").hidden = provider === "local";
   find("scheduled-source").hidden = provider !== "chatgpt";
   find("desktop-source").hidden = !["claude", "mcp"].includes(provider);
+  updateReadiness();
 }
 
 let setupComplete = false;
+find("schedule-confirmed").addEventListener("change", updateReadiness);
 function showSection() {
   const sections = [...document.querySelectorAll("[data-view]")];
   const selected = sections.find(section => section.dataset.view === location.hash.slice(1)) ?? sections[0];
@@ -325,16 +366,30 @@ window.addEventListener("hashchange", () => {
 
 function renderSetup(setup) {
   setupComplete = setup.complete;
+  find("extra-sources").hidden = find("extra-sources").disabled = !setupComplete;
+  find("setup-step").hidden = find("connect-step").hidden = setupComplete;
+  find(setupComplete ? "saved-import" : "setup-import").append(find("import-setting"));
   showSection();
   find("review-search").hidden = !setupComplete;
   find("setup-panel").hidden = setupComplete;
   find("manage-connections").hidden = !setupComplete;
+  const review = find("search-review");
+  const preferencesTarget = setupComplete ? find("sync-heading").parentElement : find("setup-preferences");
+  if (review.parentElement !== preferencesTarget) {
+    if (setupComplete) preferencesTarget.insertBefore(review, find("sync-actions"));
+    else preferencesTarget.append(review);
+    review.open = setupComplete;
+  }
+  find("preferences-heading").textContent = setupComplete ? "Job-search preferences" : "Customize your search (optional)";
+  find("assistant-updates").hidden = !setupComplete;
   const controls = find("connection-controls");
   const target = find(setupComplete ? "manage-connections" : "setup-connections");
   if (controls.parentElement !== target) target.append(controls);
   find(setupComplete ? "profile-resume" : "setup-resume").append(find("resume-controls"));
   find("finish-setup").textContent = setupComplete ? "Save connection settings" : "Finish setup";
   setupView(setup.provider);
+  find("source-summary").textContent = "Saved method · " + find("setup-provider").selectedOptions[0].textContent +
+    ". Changing the method keeps other connections active until you disconnect them.";
   void renderUpdateStatus();
 }
 
@@ -360,14 +415,14 @@ async function copySearch(update) {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const criteria = searchCriteria(savedSearch);
   let instructions;
-  if (provider === "web") {
-    instructions = webSearchPrompt(criteria, timezone, update);
+  if (conversationSources.includes(provider)) {
+    instructions = webSearchPrompt(criteria, timezone, update, recurringSources.includes(provider));
   } else {
     let task;
     if (update) {
       task = "Edit the existing job-search task. Use the reviewed preferences below. When new résumé text is supplied, replace superseded résumé references and skill summaries. Preserve schedule, feed, ledger and application history. Summarize what changed and confirm the edit.";
     } else if (provider === "chatgpt") {
-      task = "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the task and feed were created.";
+      task = "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the next runs and timezone. If scheduling or Library updates are unavailable, report the limitation explicitly.";
     } else {
       task = "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
     }
@@ -393,7 +448,20 @@ async function copySearch(update) {
   }
   show("Copied. Paste into your assistant to share the résumé text and search instructions.");
 }
-find("assistant-prompt").addEventListener("click", run(() => copySearch(false)));
+async function saveReviewedPreferences() {
+  const form = find("search-preferences");
+  if (!form.checkValidity()) {
+    find("search-review").open = true;
+    form.reportValidity();
+    return false;
+  }
+  try { await saveSearchForm(); }
+  catch (error) { find("search-review").open = true; throw error; }
+  return true;
+}
+find("assistant-prompt").addEventListener("click", run(async () => {
+  if (await saveReviewedPreferences()) await copySearch(false);
+}));
 find("copy-update").addEventListener("click", run(async () => {
   if (!find("search-preferences").reportValidity()) return;
   await saveSearchForm();
@@ -409,11 +477,20 @@ function openSearchReview() {
   find("search-review").open = true;
   find("search-preferences").elements.role.focus();
 }
+find("edit-search").addEventListener("click", openSearchReview);
+find("manage-bridge").addEventListener("click", () => {
+  find("manage-connections").open = true;
+  const bridge = find("desktop-source");
+  bridge.hidden = false;
+  bridge.open = true;
+  bridge.scrollIntoView({block: "center"});
+  find(bridgePaired ? "disconnect-bridge" : "pairing-token").focus();
+});
 find("review-search").addEventListener("click", openSearchReview);
 async function renderUpdateStatus() {
   const {searchRevision, confirmedSearchRevision, discovery} = await chrome.storage.local.get(["searchRevision", "confirmedSearchRevision", "discovery"]);
   const provider = find("setup-provider").value;
-  const hosted = ["claude", "chatgpt", "mcp"].includes(provider);
+  const hosted = recurringSources.includes(provider) || ["claude", "mcp"].includes(provider);
   find("copy-update").hidden = provider === "local";
   find("copy-update").textContent = provider === "web" ? "Copy updated browser-chat search" : "Copy update for existing task";
   if (!hosted) find("confirm-update").hidden = true;
@@ -423,11 +500,16 @@ async function renderUpdateStatus() {
 
 find("finish-setup").addEventListener("click", run(async () => {
   const wasComplete = setupComplete;
+  if (!wasComplete && !await saveReviewedPreferences()) return;
+  if (recurringSources.includes(find("setup-provider").value) && !find("schedule-confirmed").checked) {
+    throw new Error("Review your latest changes with the assistant and confirm its next run.");
+  }
   const setup = {provider: find("setup-provider").value, complete: true};
-  await request("saveSetup", setup);
-  renderSetup(setup);
+  const saved = await request("saveSetup", {...setup, scheduleConfirmed: find("schedule-confirmed").checked,
+    source: setup.provider === "chatgpt" ? connectedFeed : connectedChat});
+  renderSetup(saved);
   find("manage-connections").open = false;
-  show(wasComplete ? "Connection settings saved." : "Setup complete. You can update your résumé under Autofill profile.");
+  show(wasComplete ? "Connection settings saved." : "Setup complete. Imports check for results every three minutes while enabled. Review them under Applications.");
 }));
 
 function setEmployers(approved = []) {
@@ -438,11 +520,12 @@ function setEmployers(approved = []) {
 }
 
 find("pair-bridge").addEventListener("submit", run(async () => {
-  if (!await chrome.permissions.request({origins: [feedOrigin]})) return;
+  if (!await chrome.permissions.request({origins: [feedOrigin]})) throw new Error("Allow local access to pair the bridge.");
   const field = find("pairing-token");
   const result = await request("pairBridge", {token: field.value.trim()});
   field.value = "";
   setSync(result.sync);
+  show("Bridge paired. Open Advanced · Daily search model to manage its schedule.");
   if (!result.sync.paused) await request("syncFeed");
 }));
 find("disconnect-bridge").addEventListener("click", run(async () => {
@@ -452,21 +535,26 @@ find("disconnect-bridge").addEventListener("click", run(async () => {
   show("Local bridge disconnected.");
 }));
 find("connect-library").addEventListener("submit", run(async () => {
-  if (!await chrome.permissions.request({origins: [libraryOrigin]})) return;
+  if (!await chrome.permissions.request({origins: [libraryOrigin]})) throw new Error("Allow ChatGPT access to connect the scheduled feed.");
   const result = await request("connectLibrary", {id: find("library-feed").value});
   setSync(result.sync);
-  if (!result.sync.paused) await request("syncFeed");
+  show("Scheduled feed connected. Check the next run in ChatGPT.");
+  if (setupComplete && !result.sync.paused) await request("syncFeed");
 }));
 find("connect-chat").addEventListener("submit", run(async () => {
   const url = conversationUrl(find("chat-url").value.trim());
+  const provider = find("setup-provider").value;
+  if (recurringSources.includes(provider) && !scheduledConversation(provider, url.href)) {
+    throw new Error("Open the dedicated results conversation or Claude task, then paste its full URL instead of the home or Scheduled list page.");
+  }
   if (!await chrome.permissions.request({origins: [url.origin + "/*"]})) {
-    show("Site access was declined. You can paste the reply under Add a batch.");
+    show("Allow access to the conversation site to connect it. You can retry here.", true);
     return;
   }
   const {sync} = await request("connectWebChat", {url: url.href});
   setSync(sync);
   show("Conversation connected. Keep the job-search tab open for imports.");
-  if (!sync.paused) await request("syncFeed");
+  if (setupComplete && !sync.paused) await request("syncFeed");
 }));
 find("disconnect-chat").addEventListener("click", run(async () => {
   setSync((await request("disconnectWebChat")).sync);
@@ -508,7 +596,8 @@ find("search-preferences").addEventListener("submit", run(async () => {
 }));
 
 find("copy-prompt").addEventListener("click", run(async () => {
-  const prompt = find("setup-provider").value === "web" ? webSearchPrompt(searchCriteria(savedSearch)) : searchPrompt(savedSearch);
+  if (!await saveReviewedPreferences()) return;
+  const prompt = conversationSources.includes(find("setup-provider").value) ? webSearchPrompt(searchCriteria(savedSearch)) : searchPrompt(savedSearch);
   await navigator.clipboard.writeText(prompt);
   show("Job-search prompt copied.");
 }));
@@ -573,6 +662,7 @@ function setResume(name) {
   find("resume-upload-label").textContent = name ? "Replace résumé PDF" : "Upload résumé PDF";
   find("resume-label").textContent = name || "No PDF saved.";
   find("remove-resume").hidden = !name;
+  updateReadiness();
 }
 
 async function importBatch(batch) {
@@ -676,6 +766,10 @@ try {
     if (area !== "local") return;
     if (changes.searchRevision || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
     if (changes.setup?.newValue) renderSetup(changes.setup.newValue);
+    if (changes.resume || changes.searchRevision) {
+      find("schedule-confirmed").checked = false;
+      updateReadiness();
+    }
     if (changes.resume) setResume(changes.resume.newValue?.name);
     if (changes.discovery) setDiscovery(changes.discovery.newValue);
     if (changes.searchPreferences) setSearch(changes.searchPreferences.newValue);

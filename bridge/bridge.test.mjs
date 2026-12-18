@@ -49,6 +49,14 @@ test("a desktop connector queues only public metadata for paired extensions", as
   const headers = {Authorization: "Bearer " + token, "Content-Type": "application/json"};
   assert.equal((await fetch(endpoint)).status, 401);
   assert.equal((await fetch(endpoint, {headers: {...headers, Origin: "https://other.example"}})).status, 403);
+  const daily = new URL("daily-search", endpoint);
+  const extensionHeaders = {...headers, Origin: "chrome-extension://" + "a".repeat(32)};
+  const config = {enabled: false, times: ["12:30"], provider: "codex", model: "auto", effort: "default", brief: "test"};
+  const post = {method: "POST", headers, body: JSON.stringify(config)};
+  assert.equal((await fetch(daily)).status, 401);
+  assert.equal((await fetch(daily, post)).status, 405);
+  assert.equal((await fetch(daily, {...post, headers: extensionHeaders})).status, 200);
+  assert.deepEqual((await (await fetch(daily, {headers})).json()).config, {...config, backups: []});
   const job = {company: "Example Labs", title: "Backend Engineer", location: "Remote", requisition: "TEST-1",
     url: "https://careers.example.org/apply/1"};
   const replies = await mcpCall(env, [

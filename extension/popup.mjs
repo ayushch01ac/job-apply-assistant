@@ -116,14 +116,25 @@ find("confirm-submit").addEventListener("click", async () => {
 });
 
 try {
+  const {setup} = await chrome.storage.local.get("setup");
+  if (!setup?.complete) {
+    find("dashboard").textContent = "Finish setup";
+    find("context").textContent = "Connect a recurring ChatGPT or Claude search to get started.";
+    document.querySelector(".popup-actions").hidden = true;
+  } else {
+    await showTab();
+  }
+} catch (error) {
+  show(error.message, true);
+}
+
+async function showTab() {
   state = await request("popupState", {tabId: tab?.id});
   const context = find("context");
   context.textContent = state.job
     ? `${state.job.company} · ${state.job.title}`
     : state.supported ? `${state.platform} · Open from your queue to track it.` : "Open a supported employer application form.";
   controls(state.supported);
-} catch (error) {
-  show(error.message, true);
 }
 
 void bindPause(find("global-pause"), message => show(message, true));

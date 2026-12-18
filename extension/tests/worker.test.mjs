@@ -97,7 +97,10 @@ test("a queued role becomes applied only after matching evidence from the correc
   const send = (input, sender = ui) => new Promise((resolve, reject) =>
     onMessage(input, sender, reply => reply.ok ? resolve(reply.result) : reject(new Error(reply.error))));
   assert.deepEqual((await send({type: "state"})).jobs, []);
-  assert.deepEqual((await send({type: "state"})).setup, {provider: "web", complete: false});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt-web", complete: false});
+  await assert.rejects(send({type: "saveSetup", provider: "local", complete: true}), /Upload your résumé/);
+  await send({type: "saveSetup", provider: "claude-web", complete: false});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "claude-web", complete: false});
   await assert.rejects(send({type: "saveSetup", provider: "web", complete: true}), /Upload your résumé/);
   const link = "https://example.wd1.myworkdayjobs.com/en-US/example/job/Noida/Developer_R99999";
   const job = {company: "Example", title: "Developer", requisition: "R99999", url: link};
@@ -301,10 +304,16 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(searchPreferences.role, "Backend");
   assert.equal(searchPreferences.includeUnlisted, false);
   assert.equal((await send({type: "state"})).setup.complete, false);
+  for (const provider of ["local", "web", "mcp", "claude"]) {
+    await assert.rejects(send({type: "saveSetup", provider, complete: true, scheduleConfirmed: true}), /recurring ChatGPT/);
+  }
   await chrome.storage.local.remove("setup");
-  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt", complete: true});
-  await send({type: "saveSetup", provider: "chatgpt", complete: true});
-  assert.deepEqual((await chrome.storage.local.get("setup")).setup, {provider: "chatgpt", complete: true});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt", complete: false});
+  const finishSetup = {type: "saveSetup", provider: "chatgpt", complete: true, source: libraryId};
+  await assert.rejects(send(finishSetup), /next run/);
+  await assert.rejects(send({...finishSetup, scheduleConfirmed: true, source: "stale"}), /next run/);
+  await send({...finishSetup, scheduleConfirmed: true});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt", complete: true, confirmedProvider: "chatgpt"});
   assert.deepEqual(await send({type: "setPause", paused: true}), {paused: true});
   await assert.rejects(send({type: "syncFeed"}), /Resume extension searches/);
   assert.equal((await send({type: "state"})).sync.libraryFeedId, libraryId);
@@ -315,6 +324,22 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await send({type: "disconnectLibrary"})).sync.enabled, false);
   await chrome.storage.local.remove("setup");
   await chrome.storage.local.set({discovery: {enabled: false, terms: ["software"]}});
+  assert.deepEqual((await send({type: "state"})).setup, {provider: "chatgpt-web", complete: false});
+  for (const [provider, url] of [["chatgpt-web", "https://chatgpt.com/c/example"], ["claude-web", "https://claude.ai/chat/example"]]) {
+    await chrome.storage.local.set({setup: {provider, complete: false}});
+    await assert.rejects(send({type: "connectWebChat", url: "https://assistant.example/chat/other"}), /selected assistant/);
+    await send({type: "connectWebChat", url});
+    const save = {...finishSetup, provider, source: url};
+    await assert.rejects(send(save), /next run/);
+    await assert.rejects(send({...save, scheduleConfirmed: true}), /Open the connected conversation/);
+    openTabs = [{id: 50, url}];
+    await send({...save, scheduleConfirmed: true});
+    assert.equal((await send({type: "state"})).setup.confirmedProvider, provider);
+    await send({type: "disconnectWebChat"});
+    openTabs = [];
+  }
+  // Preserve completed installs from before recurring setup was introduced.
+  await chrome.storage.local.set({setup: {provider: "local", complete: true}});
   assert.deepEqual((await send({type: "state"})).setup, {provider: "local", complete: true});
 
   await send({type: "saveSetup", provider: "web", complete: true});
