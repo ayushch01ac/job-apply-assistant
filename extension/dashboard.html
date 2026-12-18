@@ -157,77 +157,11 @@
 
     <section data-view="sources" hidden class="card settings sync-card" aria-labelledby="sync-heading">
       <h2 id="sync-heading">Job sources</h2>
-      <p id="source-summary" class="muted"></p>
       <div class="row-actions">
         <a href="#autofill">Update résumé and answers</a>
         <button type="button" class="secondary" id="edit-search">Edit search preferences</button>
       </div>
-      <details id="manage-connections" hidden>
-        <summary>Manage connections</summary>
-        <div id="connection-controls">
-          <h3 id="setup-step">2. Schedule your search</h3>
-          <label>Search method
-            <select id="setup-provider">
-              <option value="chatgpt-web">ChatGPT · scheduled conversation</option>
-              <option value="claude-web">Claude · scheduled task</option>
-              <option value="chatgpt">ChatGPT · scheduled Library feed</option>
-              <optgroup id="extra-sources" label="Additional sources" hidden disabled>
-                <option value="web">Signed-in browser chat (any assistant)</option>
-                <option value="local">Browser employer boards</option>
-                <option value="claude">Claude Desktop · local bridge</option>
-                <option value="mcp">Other desktop assistant · local bridge</option>
-              </optgroup>
-            </select>
-          </label>
-          <p id="setup-guide"></p>
-          <p class="muted" id="schedule-help"></p>
-          <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
-          <textarea id="setup-copy-fallback" aria-label="Setup text to copy into your assistant" readonly hidden></textarea>
-          <a id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
-          <a id="open-claude" href="https://claude.ai/scheduled-task" target="_blank" rel="noopener noreferrer" hidden>Open Claude</a>
-          <a id="schedule-docs" target="_blank" rel="noopener noreferrer">Scheduling instructions</a>
-          <h3 id="connect-step">3. Connect your results</h3>
-          <div id="setup-import"></div>
-          <div id="web-source" hidden>
-            <form id="connect-chat">
-              <label for="chat-url">Job-search conversation URL</label>
-              <input id="chat-url" type="url" autocomplete="off" placeholder="Paste the address from the chat tab" required>
-              <p class="muted">Connect this conversation to import its formatted replies while the tab is open. You can also paste a reply under Add jobs.</p>
-              <button type="submit">Connect conversation</button>
-              <button id="disconnect-chat" type="button" class="secondary" hidden>Disconnect conversation</button>
-              <a id="reopen-chat" target="_blank" rel="noopener noreferrer" hidden>Open connected conversation</a>
-            </form>
-          </div>
-          <details id="scheduled-source" open>
-            <summary>ChatGPT scheduled search <span id="library-state" class="muted"></span></summary>
-            <form id="connect-library">
-              <label for="library-feed">Private ChatGPT Library feed link or file ID</label>
-              <input id="library-feed" autocomplete="off" required>
-              <button id="connect-library-button" type="submit">Connect scheduled feed</button>
-              <button id="disconnect-library" type="button" class="secondary" hidden>Disconnect scheduled feed</button>
-            </form>
-          </details>
-          <details id="desktop-source" open>
-            <summary>Local bridge <span id="bridge-state" class="muted"></span></summary>
-            <p class="muted">For desktop integration or CLI model fallback only. With Node.js 22+, run <code>npm start</code> in the project folder and paste the token below. Keep the terminal open. Stop any daily CLI schedule before disconnecting.</p>
-            <form id="pair-bridge">
-              <label for="pairing-token">Local pairing token</label>
-              <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
-              <button type="submit">Connect local bridge</button>
-            </form>
-            <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect local bridge</button>
-          </details>
-          <div id="schedule-check">
-            <label><input type="checkbox" id="schedule-confirmed"> I checked Scheduled and confirmed my recurring job search is active with a next run.</label>
-            <p class="muted">The extension checks your connection. Only you can verify the schedule in your account. If Scheduled is unavailable, try the other provider.</p>
-          </div>
-          <p id="setup-ready" class="muted" role="status"></p>
-          <button type="button" id="finish-setup">Finish setup</button>
-        </div>
-      </details>
-      <div id="saved-import"></div>
-      <label class="import-mode" id="import-setting"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
-      <details id="search-review" open>
+      <details id="search-review">
         <summary id="preferences-heading">Job-search preferences</summary>
         <p class="muted">Set locations and skills for browser matching. Your assistant prompt also includes pay, experience and other preferences.</p>
         <p id="skill-changes" class="muted"></p>
@@ -252,15 +186,100 @@
         <button type="button" class="secondary" id="confirm-update" hidden>My assistant confirmed the update</button>
         </div>
       </details>
-      <div class="row-actions" id="sync-actions">
-        <button type="button" id="sync-toggle" hidden>Pause imports</button>
-        <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>
-        <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
+      <div class="source-panel" id="browser-panel">
+        <h3>Browser account <span class="source-tag">Recommended</span></h3>
+        <p id="source-summary" class="muted"></p>
+        <p class="muted" id="browser-model"></p>
+        <div id="account-health" role="status"></div>
+        <p id="overlap-warning" class="source-warning" hidden>Both a conversation and a Library feed are connected. Reuse one task if they cover the same search.</p>
+        <label id="reopen-setting" hidden><input type="checkbox" id="auto-reopen"> Reopen a missing results tab in the background</label>
+        <p id="reopen-help" class="muted" hidden></p>
+        <button type="button" id="search-now" aria-expanded="false" aria-controls="guided-search">Search now</button>
+        <div id="guided-search" hidden>
+          <p>Review this one-time prompt, copy it and paste it into a chat with your résumé or skills summary. Choose the model in the chat before sending. Your schedule stays unchanged.</p>
+          <textarea readonly id="once-prompt" rows="5" aria-label="One-time job search prompt"></textarea>
+          <div class="row-actions">
+            <button type="button" id="copy-once" class="secondary">Copy prompt</button>
+            <a id="open-results" target="_blank" rel="noopener noreferrer" hidden>Open connected page</a>
+            <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">ChatGPT</a>
+            <a href="https://claude.ai/new" target="_blank" rel="noopener noreferrer">Claude</a>
+          </div>
+          <p class="muted">Sync now reads the connected conversation when imports are enabled. For a different chat or a Library-only connection, paste the JSON into <a href="#add">Add jobs</a>.</p>
+        </div>
+        <details id="manage-connections" hidden>
+          <summary>Manage connections</summary>
+          <div id="connection-controls">
+            <h3 id="setup-step">2. Schedule your search</h3>
+            <label>Search method
+              <select id="setup-provider">
+                <option value="chatgpt-web">ChatGPT · scheduled conversation</option>
+                <option value="claude-web">Claude · scheduled task</option>
+                <option value="chatgpt">ChatGPT · scheduled Library feed</option>
+                <optgroup id="extra-sources" label="Additional sources" hidden disabled>
+                  <option value="web">Signed-in browser chat (any assistant)</option>
+                  <option value="local">Browser employer boards</option>
+                  <option value="claude">Claude Desktop · local bridge</option>
+                  <option value="mcp">Other desktop assistant · local bridge</option>
+                </optgroup>
+              </select>
+            </label>
+            <p id="setup-guide"></p>
+            <p class="muted" id="schedule-help"></p>
+            <p class="muted" id="model-guide"></p>
+            <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
+            <textarea id="setup-copy-fallback" aria-label="Setup text to copy into your assistant" readonly hidden></textarea>
+            <a id="open-chatgpt" href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
+            <a id="open-claude" href="https://claude.ai/scheduled-task" target="_blank" rel="noopener noreferrer" hidden>Open Claude</a>
+            <a id="schedule-docs" target="_blank" rel="noopener noreferrer">Scheduling instructions</a>
+            <h3 id="connect-step">3. Connect your results</h3>
+            <div id="setup-import"></div>
+            <div id="web-source" hidden>
+              <form id="connect-chat">
+                <label for="chat-url">Job-search conversation URL</label>
+                <input id="chat-url" type="url" autocomplete="off" placeholder="Paste the address from the chat tab" required>
+                <p class="muted">Connect this conversation to import its formatted replies while the tab is open. You can also paste a reply under Add jobs.</p>
+                <button type="submit">Connect conversation</button>
+                <button id="disconnect-chat" type="button" class="secondary" hidden>Disconnect conversation</button>
+                <a id="reopen-chat" target="_blank" rel="noopener noreferrer" hidden>Open connected conversation</a>
+              </form>
+            </div>
+            <details id="scheduled-source" open>
+              <summary>ChatGPT scheduled search <span id="library-state" class="muted"></span></summary>
+              <form id="connect-library">
+                <label for="library-feed">Private ChatGPT Library feed link or file ID</label>
+                <input id="library-feed" autocomplete="off" required>
+                <button id="connect-library-button" type="submit">Connect scheduled feed</button>
+                <button id="disconnect-library" type="button" class="secondary" hidden>Disconnect scheduled feed</button>
+              </form>
+            </details>
+            <details id="desktop-source" open>
+              <summary>Local bridge <span id="bridge-state" class="muted"></span></summary>
+              <p class="muted">For desktop integration or CLI model fallback only. With Node.js 22+, run <code>npm start</code> in the project folder and paste the token below. Keep the terminal open. Stop any daily CLI schedule before disconnecting.</p>
+              <form id="pair-bridge">
+                <label for="pairing-token">Local pairing token</label>
+                <input id="pairing-token" type="password" autocomplete="off" required pattern="[0-9a-f]{64}">
+                <button type="submit">Connect local bridge</button>
+              </form>
+              <button type="button" id="disconnect-bridge" class="secondary" hidden>Disconnect local bridge</button>
+            </details>
+            <div id="schedule-check">
+              <label><input type="checkbox" id="schedule-confirmed"> I checked Scheduled and confirmed my recurring job search is active with a next run.</label>
+              <p class="muted">The extension checks your connection. Only you can verify the schedule in your account. If Scheduled is unavailable, try the other provider.</p>
+            </div>
+            <p id="setup-ready" class="muted" role="status"></p>
+            <button type="button" id="finish-setup">Finish setup</button>
+          </div>
+        </details>
       </div>
-      <p id="sync-status" class="muted" role="status"></p>
+      <div class="source-panel">
+        <h3>Browser employer boards <span id="board-state" class="source-tag"></span></h3>
+        <p class="muted">Matches résumé keywords on six public boards at 12:30 PM and 6 PM local time while your browser runs. No AI usage.</p>
+        <p id="board-status" role="status"></p>
+        <button id="board-toggle" type="button" class="secondary" hidden></button>
+      </div>
       <details id="daily-search">
-        <summary>Advanced · Daily search model</summary>
-        <p class="muted">Requires the paired bridge and a signed-in CLI. This runs separately from hosted tasks and can use your plan limits or paid credits. Pause overlapping schedules before enabling. Pausing imports or disconnecting the bridge does not stop this schedule. To stop it, uncheck Run daily and save before disconnecting.</p>
+        <summary>Local CLI · Advanced <span id="cli-state" class="source-tag">Optional</span></summary>
+        <p class="muted">Model, effort and fallback settings apply only to the signed-in CLI. Requires the paired bridge. This runs separately from hosted tasks and can use your plan limits or paid credits. Pause overlapping schedules before enabling. Pausing imports or disconnecting the bridge does not stop this schedule. To stop it, uncheck Run daily and save before disconnecting.</p>
         <button type="button" class="secondary" id="manage-bridge">Manage local bridge</button>
         <form>
         <div class="form-grid">
@@ -278,6 +297,17 @@
         <button type="button" class="secondary">Refresh settings and last run</button>
         </form><p role="status"></p>
       </details>
+      <p class="source-warning" id="cli-warning" hidden role="status"></p>
+      <h3>Imports</h3>
+      <p class="muted">Checks all connected sources every three minutes while your browser runs. Sync now checks for results without starting a search.</p>
+      <div id="saved-import"></div>
+      <label class="import-mode" id="import-setting"><input type="checkbox" id="import-only"> Import only · keep new jobs in the queue until I open them</label>
+      <div class="row-actions" id="sync-actions">
+        <button type="button" id="sync-toggle" hidden>Pause imports</button>
+        <button type="button" id="sync-now" class="secondary" disabled>Sync now</button>
+        <button type="button" id="copy-prompt" class="secondary">Copy job-search prompt</button>
+      </div>
+      <p id="sync-status" class="muted" role="status"></p>
     </section>
 
     <section data-view="permissions" hidden class="card settings sync-card" aria-labelledby="privacy-heading">

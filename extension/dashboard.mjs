@@ -1,4 +1,4 @@
-import {conversationSources, recurringSources, scheduledConversation} from "./schedule.mjs";
+import {isProviderChat, modelGuide, sourceHealth, conversationSources, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {bindPause} from "./pause.mjs";
 import {readResumeText} from "./resume-text.mjs";
 import {resumeTerms} from "./resume-discovery.mjs";
@@ -21,6 +21,8 @@ let savedSearch = normalizeSearchPreferences();
 let jobs = [];
 let filter = "Queued";
 let syncEnabled = false;
+let latestSync = {};
+let boardSearchEnabled = false;
 let automationBlock = "";
 let syncHasError = false;
 let queuedAutofill = false;
@@ -308,7 +310,46 @@ function setJobs(value) {
   render();
 }
 
+function renderHealth(sync) {
+  const panel = find("account-health");
+  panel.replaceChildren();
+  const chatName = scheduledConversation("claude-web", connectedChat) ? "Claude" :
+    scheduledConversation("chatgpt-web", connectedChat) ? "ChatGPT" : "Browser chat";
+  for (const [key, label, connected] of [["chat", chatName, connectedChat], ["library", "ChatGPT Library", connectedFeed]]) {
+    if (!connected) continue;
+    const state = sourceHealth(sync, key);
+    const health = sync.health?.[key];
+    const report = element("div", "", "source-report");
+    const ok = ["Receiving results", "Paused", "Awaiting sync"].includes(state);
+    report.append(element("strong", label), element("span", state, ok ? "source-tag" : "source-tag source-warning"));
+    const result = health?.resultAt ? timeLabel.format(health.resultAt) : "None seen";
+    const checked = health?.checkedAt ? timeLabel.format(health.checkedAt) : "Pending";
+    report.append(element("p", `Latest search result · ${result}   /   Last successful check · ${checked}`, "muted"));
+    if (!ok) {
+      const help = key === "chat" ? "Check Scheduled. If results moved, connect the new tab or paste JSON under Add jobs."
+        : "Check Scheduled and confirm the task updates the same Library file.";
+      report.append(element("p", [health?.error, help].filter(Boolean).join(" ")));
+    }
+    panel.append(report);
+  }
+  if (!connectedChat && !connectedFeed) panel.append(element("p", "No browser source connected. Use Manage connections to connect results."));
+  find("overlap-warning").hidden = !connectedChat || !connectedFeed;
+  const eligible = isProviderChat(connectedChat);
+  find("reopen-setting").hidden = !eligible || !sync.chatConfirmed;
+  find("auto-reopen").checked = Boolean(sync.autoReopen);
+  find("reopen-help").hidden = !eligible;
+  find("reopen-help").textContent = sync.chatConfirmed
+    ? "At most once between local search times. Pausing imports stops reopening."
+    : "To enable automatic reopening, confirm this conversation under Manage connections.";
+  const link = find("open-results");
+  link.hidden = !webUrl(connectedChat);
+  if (!link.hidden) link.href = connectedChat;
+  else link.removeAttribute("href");
+}
+
 function setSync(sync = {}) {
+  latestSync = sync;
+  renderBoardState();
   const block = syncBlock(sync);
   if (automationBlock !== block || syncHasError !== Boolean(sync.error)) {
     syncHasError = Boolean(sync.error);
@@ -325,6 +366,7 @@ function setSync(sync = {}) {
   }
   connectedChat = sync.chatUrl || "";
   connectedFeed = sync.libraryFeedId || "";
+  renderHealth(sync);
   const hasLibrary = Boolean(connectedFeed);
   find("pair-bridge").hidden = bridgePaired;
   find("bridge-state").textContent = bridgePaired ? "· Connected" : "";
@@ -349,7 +391,8 @@ function setSync(sync = {}) {
   const summary = when ? `Last sync ${when} · ${sync.added} added · ${sync.opened} tabs opened.`
     : sync.chatUrl || bridgePaired || (hasLibrary && libraryAccess) ? "Ready to sync." : "";
   updateReadiness();
-  find("sync-status").textContent = [summary, sync.error, ...(sync.skipped ?? [])].filter(Boolean).join(" ");
+  const imported = sync.lastImport ? "Last import with new jobs · " + timeLabel.format(sync.lastImport) + "." : "";
+  find("sync-status").textContent = [summary, imported, sync.error, ...(sync.skipped ?? [])].filter(Boolean).join(" ");
   resumeConsent = sync.resumeConsent === true;
   find("resume-consent").textContent = resumeConsent ? "Turn off application data-processing consent" : "Allow application data-processing consent";
   find("resume-consent").setAttribute("aria-pressed", String(resumeConsent));
@@ -396,6 +439,8 @@ function setupView(provider) {
   find("schedule-docs").href = claude
     ? "https://support.claude.com/en/articles/13854387-schedule-recurring-tasks-in-claude-cowork"
     : "https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt";
+  find("model-guide").hidden = !recurring;
+  find("model-guide").textContent = recurring ? modelGuide(provider) : "";
   find("schedule-help").hidden = !recurring;
   find("schedule-help").textContent = "Daily at 12:30 PM and 6 PM (" + Intl.DateTimeFormat().resolvedOptions().timeZone +
     "). The prompt includes résumé text. Review before sending. If you already have an active task, reuse it. If needed, schedule one daily task per time.";
@@ -442,9 +487,9 @@ function renderSetup(setup) {
   const review = find("search-review");
   const preferencesTarget = setupComplete ? find("sync-heading").parentElement : find("setup-preferences");
   if (review.parentElement !== preferencesTarget) {
-    if (setupComplete) preferencesTarget.insertBefore(review, find("sync-actions"));
+    if (setupComplete) preferencesTarget.insertBefore(review, find("browser-panel"));
     else preferencesTarget.append(review);
-    review.open = setupComplete;
+    review.open = false;
   }
   find("preferences-heading").textContent = setupComplete ? "Job-search preferences" : "Customize your search (optional)";
   find("assistant-updates").hidden = !setupComplete;
@@ -454,6 +499,8 @@ function renderSetup(setup) {
   find(setupComplete ? "profile-resume" : "setup-resume").append(find("resume-controls"));
   find("finish-setup").textContent = setupComplete ? "Save connection settings" : "Finish setup";
   setupView(setup.provider);
+  find("browser-model").textContent = (recurringSources.includes(setup.provider) ? modelGuide(setup.provider)
+    : "Choose the model in your assistant.") + " CLI model and fallback choices only apply to local searches.";
   find("source-summary").textContent = "Saved method · " + find("setup-provider").selectedOptions[0].textContent +
     ". Changing the method keeps other connections active until you disconnect them.";
   void renderUpdateStatus();
@@ -642,6 +689,7 @@ find("import-only").addEventListener("change", run(async () => {
 
 function setSearch(values) {
   savedSearch = normalizeSearchPreferences(values);
+  if (!find("guided-search").hidden) find("once-prompt").value = webSearchPrompt(searchCriteria(savedSearch));
   const fields = find("search-preferences").elements;
   for (const [key, value] of Object.entries(savedSearch)) {
     if (key === "includeUnlisted") fields[key].checked = value;
@@ -659,6 +707,35 @@ async function saveSearchForm() {
 find("search-preferences").addEventListener("submit", run(async () => {
   await saveSearchForm();
   show("Search preferences saved.");
+}));
+
+find("auto-reopen").addEventListener("change", run(async () => {
+  const input = find("auto-reopen");
+  try {
+    setSync(await request("setAutoReopen", {enabled: input.checked, url: connectedChat}));
+  } catch (error) {
+    setSync((await request("state")).sync);
+    throw error;
+  }
+}));
+find("search-now").addEventListener("click", () => {
+  const panel = find("guided-search");
+  panel.hidden = !panel.hidden;
+  find("search-now").setAttribute("aria-expanded", String(!panel.hidden));
+  if (!panel.hidden) {
+    find("once-prompt").value = webSearchPrompt(searchCriteria(savedSearch));
+    find("once-prompt").focus();
+  }
+});
+find("copy-once").addEventListener("click", run(async () => {
+  const prompt = find("once-prompt");
+  try {
+    await navigator.clipboard.writeText(prompt.value);
+    show("Prompt copied. Paste it into your assistant and send it once.");
+  } catch {
+    prompt.select();
+    show("Copy the selected text and paste it into your assistant.");
+  }
 }));
 
 find("copy-prompt").addEventListener("click", run(async () => {
@@ -716,12 +793,24 @@ function setProfile(profile) {
   for (const [key, value] of Object.entries(profile)) find("profile").elements.namedItem(key).value = value;
 }
 
+function renderBoardState() {
+  find("board-state").textContent = boardSearchEnabled
+    ? (latestSync.paused ? "Globally paused" : "Enabled")
+    : find("board-toggle").hidden ? "Needs résumé" : "Paused";
+}
+
 function setDiscovery(discovery) {
+  boardSearchEnabled = Boolean(discovery?.enabled);
+  find("board-status").textContent = discovery?.status || "Upload a readable PDF under Autofill profile.";
+  find("board-toggle").hidden = !discovery?.terms?.length;
+  renderBoardState();
+  find("board-toggle").textContent = discovery?.enabled ? "Pause board search" : "Resume board search";
   find("discovery-status").textContent = discovery?.status ?? "";
   find("toggle-discovery").hidden = !discovery?.terms?.length;
   find("toggle-discovery").textContent = discovery?.enabled ? "Pause résumé search" : "Resume job search";
 }
 
+find("board-toggle").addEventListener("click", run(() => request("toggleDiscovery")));
 find("toggle-discovery").addEventListener("click", run(() => request("toggleDiscovery")));
 
 function setResume(name) {
@@ -846,5 +935,13 @@ try {
 } catch (error) {
   show(error.message, true);
 }
+
+// The clock also advances when alarms stop or the computer sleeps.
+function refreshHealth() {
+  if (!document.hidden && !find("browser-panel").parentElement.hidden) renderHealth(latestSync);
+}
+window.addEventListener("focus", refreshHealth);
+window.addEventListener("hashchange", refreshHealth);
+window.setInterval(refreshHealth, 60_000);
 
 void bindPause(find("global-pause"), message => show(message, true));

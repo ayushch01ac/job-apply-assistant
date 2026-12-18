@@ -69,3 +69,16 @@ test("a sign-in listing keeps its manual route when imported into the tracker", 
   assert.equal(saved.url, manual.url);
   assert.equal(saved.status, "Queued");
 });
+
+test("only recent valid reports count for search freshness, including zero matches", () => {
+  const dates = [];
+  const recent = "2026-12-15T05:30:00Z";
+  const empty = "2026-12-15T05:45:00Z";
+  const incoming = feedJobs(feed([
+    batch(recent, [job]), batch(empty, []), batch("invalid", []),
+    batch("2026-12-07T05:30:00Z", []), batch("2026-12-16T06:00:00Z", []),
+    batch(recent, [job, job, job, job]), batch(recent, [{url: "http://example.org"}])
+  ]), now, 3, undefined, date => dates.push(date));
+  assert.deepEqual(incoming, [job]);
+  assert.deepEqual(dates, [Date.parse(recent), Date.parse(empty)]);
+});

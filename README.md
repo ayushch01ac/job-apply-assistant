@@ -4,7 +4,7 @@ Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave,
 
 **You need** a résumé PDF with selectable text (up to 3 MB) and **Scheduled** in your ChatGPT or Claude account. You can skip the terminal, Node.js, desktop app and API keys.
 
-[First install](#first-install) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
+[First install](#first-install) · [Daily search options](#daily-search-options) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
 
 ## First install
 
@@ -48,6 +48,20 @@ Choose **ChatGPT · scheduled Library feed** if your task can keep updating the 
 4. Grant site access, check **I checked Scheduled…** and click **Finish setup**.
 
 Use **Job sources → Sync now** to see how many jobs were added and tabs opened.
+
+## Daily search options
+
+Open **Job sources** to manage these independently. You can keep your existing scheduled task and results connection after updating.
+
+| Option | Where it runs | Model choice |
+| --- | --- | --- |
+| **Browser account** (recommended) | ChatGPT or Claude runs your recurring task. The extension checks its results in your signed-in browser profile. | Check the task in **Scheduled**. Choose an eligible model there if available. Claude also offers **New task → Set up manually → Model**. |
+| **Browser employer boards** | The extension matches your résumé against six public boards while your browser is running. Pause or resume it separately. | Uses local keyword matching without AI. |
+| **Local CLI · Advanced** | Optional scheduling on your computer through the paired bridge. | Preferred model, reasoning effort and fallback order apply only to CLI runs. |
+
+**Search now** prepares a one-time prompt from your saved preferences. Copy it into a chat with your résumé or skills summary, choose a model there and send it. The prompt does not include the PDF or extracted résumé text. **Sync now** checks existing results. For an unconnected chat, paste the JSON into **Add jobs**.
+
+**Avoid duplicate searches.** A browser login does not start a task or sign in a CLI. The extension cannot inspect or enforce the hosted model or verify the schedule. Check the provider before enabling a second schedule. Disconnecting an import source does not stop either schedule.
 
 ## Why is a job queued?
 
@@ -104,7 +118,7 @@ Use **Add jobs → Add one job** for an individual listing. For a regular chat, 
 | Roles, skills, locations or compensation | **Job sources → Edit search preferences** → **Save search preferences**. Check any detected skill changes. For last-priority cities, enter both the cities and their minimum annual budget. |
 | Assistant or feed | **Job sources → Manage connections** → choose a search method, follow its steps and click **Save connection settings**. Switching methods keeps existing connections. Select a previous method to disconnect its source explicitly. |
 | Existing assistant schedule | After saving preferences, use **Copy update for existing task** or **Copy updated browser-chat search**. Paste into the existing task or conversation. Confirm the change there before marking it confirmed in the tracker. The copied update includes extracted résumé text when available. |
-| CLI model, fallback order or times | **Job sources → Advanced · Daily search model** → edit and **Save local schedule**. This is independent of assistant schedules. |
+| CLI model, fallback order or times | **Job sources → Local CLI · Advanced** → edit and **Save local schedule**. This is independent of assistant schedules. |
 
 Under **Job sources → Manage connections** you can also select **Signed-in browser chat (any assistant)** for on-demand prompts or manual JSON imports, **Browser employer boards** for local matching, or a desktop connector for the optional bridge. Changing a method does not pause an existing task. Connecting a different conversation replaces the single tracked conversation URL.
 
@@ -138,6 +152,10 @@ Existing completed profiles keep their settings. Each new browser profile needs 
 
 <details>
 <summary><strong>No new matches appeared</strong></summary>
+
+Under **Job sources → Browser account**, each connection shows the timestamp of its latest valid shortlist and the last successful check. An empty shortlist counts as a result. A repeat check of the same batch leaves the result time unchanged. Results older than 24 hours and checks overdue by 15 minutes trigger warnings. Under **Imports**, the last new import time changes only when a sync adds jobs.
+
+For a scheduled conversation, optionally enable **Reopen a missing results tab in the background**. If unavailable, confirm the current conversation and next run under **Manage connections** first. Reopening is limited to once between the 12:30 PM and 6 PM local search times and once overnight. It stops when imports are paused and resets when you change the conversation. It cannot sign in for you or find a new conversation.
 
 Click **Job sources → Sync now** and check the status. An empty shortlist or a batch of duplicates can give zero additions. Keep the exact connected conversation open. If each run creates a different conversation, connect the new results page or paste its formatted JSON under **Add jobs**.
 
@@ -190,7 +208,7 @@ If the desktop app cannot find Node, run `node -p "process.execPath"`. For the C
 <details>
 <summary><strong>Schedule a local CLI search with model fallback</strong></summary>
 
-With Node.js 22 or later, run `npm start` from the repository root and keep it running. Open **Job sources → Advanced · Daily search model → Manage local bridge**. Paste the private terminal token, click **Connect local bridge**, then return to the model panel and refresh. Your selected assistant stays the same. Choose a signed-in Codex CLI or Claude Code, a model ID, effort and up to four fallback IDs in priority order. On macOS the bridge also checks for the Codex CLI bundled with ChatGPT if the command is missing. Browser login alone is insufficient.
+With Node.js 22 or later, run `npm start` from the repository root and keep it running. Open **Job sources → Local CLI · Advanced → Manage local bridge**. Paste the private terminal token, click **Connect local bridge**, then return to the model panel and refresh. Your selected assistant stays the same. Choose a signed-in Codex CLI or Claude Code, a model ID, effort and up to four fallback IDs in priority order. On macOS the bridge also checks for the Codex CLI bundled with ChatGPT if the command is missing. Browser login alone is insufficient.
 
 Review the editable search brief and times before checking **Run daily** and saving. The initial brief uses saved search preferences when a role is present. Later preference edits do not change a saved schedule. The brief goes to the CLI in command arguments. Keep secrets out of it. The extension does not attach your PDF.
 

@@ -16,13 +16,29 @@ function describe() {
 provider.onchange=()=>{backups.value="";model.value=presets[provider.value][0];describe();};
 model.oninput=backups.oninput=describe;
 provider.onchange();
-async function sync(save=false) {
+const badge = document.querySelector("#cli-state");
+const warning = document.querySelector("#cli-warning");
+const sources = document.querySelector('[data-view="sources"]');
+
+function showSchedule(state) {
+  badge.textContent = state;
+  warning.hidden = state !== "Enabled" && state !== "Unavailable";
+  warning.textContent = state === "Enabled"
+    ? "A local CLI schedule is enabled. Check Scheduled in your assistant to avoid running the same search twice."
+    : "Could not check the local schedule. Reconnect the bridge before assuming CLI searches have stopped.";
+}
+
+async function sync(save=false, summaryOnly=false) {
   if (form.inert) return;
   form.inert = true;
-  status.textContent = save ? "Saving…" : "Loading…";
+  if (!summaryOnly) status.textContent = save ? "Saving…" : "Loading…";
   try {
     const {pairingToken, searchPreferences} = await chrome.storage.local.get(["pairingToken", "searchPreferences"]);
-    if (!pairingToken) throw Error("Connect the local bridge first.");
+    if (!pairingToken) {
+      showSchedule("Not paired");
+      if (!summaryOnly || panel.open) status.textContent = "Connect the local bridge first.";
+      return;
+    }
     const response=await fetch(new URL("daily-search", feedUrl),{
       method:save?"POST":"GET",headers:{Authorization:"Bearer "+pairingToken,"Content-Type":"application/json"},
       signal:AbortSignal.timeout(5000),redirect:"error",
@@ -31,6 +47,8 @@ async function sync(save=false) {
     });
     const data=await response.json();
     if (!response.ok) throw Error(data.error || "Update and restart the bridge.");
+    showSchedule(data.config?.enabled ? "Enabled" : "Off");
+    if (summaryOnly && !panel.open) return;
     if (data.config) {
       for (const field of [provider,model,effort,brief]) field.value=data.config[field.name];
       backups.value=(data.config.backups||[]).join(", ");
@@ -42,9 +60,21 @@ async function sync(save=false) {
       if (!brief.value && searchPreferences?.role) brief.value = searchCriteria(searchPreferences, true);
     }
     status.textContent=(enabled.checked?"Enabled":"Off")+" · "+(data.status||"No runs yet");
-  } catch(error) { status.textContent=error.message; }
+  } catch(error) {
+    showSchedule("Unavailable");
+    if (!summaryOnly || panel.open) status.textContent=error.message;
+  }
   finally {form.inert = false;}
 }
+// Only read the existing schedule when this page is visible. Never start a CLI run.
+function refreshSummary() {
+  if (!sources.hidden) void sync(false, !panel.open);
+}
+new MutationObserver(refreshSummary).observe(sources, {attributes: true, attributeFilter: ["hidden"]});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.pairingToken) refreshSummary();
+});
+refreshSummary();
 panel.addEventListener("toggle",()=>{if(panel.open) sync();});
 form.onsubmit=e=>{e.preventDefault();sync(true);};
 form.querySelector('[type="button"]').onclick=()=>sync();

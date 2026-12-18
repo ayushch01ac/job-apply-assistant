@@ -245,3 +245,19 @@ button.text-button:hover { text-decoration: underline; }
 #schedule-check p { margin-top: 6px; }
 #setup-import .import-mode { margin: 0; }
 #setup-import:empty, #saved-import:empty { display: none; }
+
+.source-panel { border-top: 1px solid var(--border); margin-top: 18px; padding-top: 18px; }
+.source-panel h3 { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 0; }
+.source-panel p, #cli-warning { font-size: 14px; margin: 8px 0 12px; }
+.source-tag { display: inline-block; font-size: 12px; font-weight: 650; color: var(--green); background: var(--mint); padding: 3px 9px; border-radius: 12px; }
+#cli-state { margin-left: 6px; }
+.source-warning { color: #794313; background: #fff5e4; }
+p.source-warning { padding: 10px 12px; border-radius: 7px; }
+#account-health { margin: 14px 0; }
+.source-report { padding: 12px 14px; background: #f6f8f5; border-radius: 8px; margin: 8px 0; font-size: 14px; overflow-wrap: anywhere; }
+.source-report .source-tag { margin-left: 8px; }
+.source-report p { margin: 4px 0 0; }
+#guided-search { margin-top: 12px; }
+#once-prompt { margin-bottom: 8px; width: 100%; }
+#reopen-setting { margin-bottom: 6px; }
+#sync-actions { margin-top: 12px; }

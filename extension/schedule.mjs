@@ -17,3 +17,24 @@ export function initialProvider(sync) {
   if (sync.libraryFeedId) return "chatgpt";
   return scheduledConversation("claude-web", sync.chatUrl) ? "claude-web" : "chatgpt-web";
 }
+
+export function isProviderChat(url) {
+  return scheduledConversation("chatgpt-web", url) || scheduledConversation("claude-web", url);
+}
+
+export function sourceHealth(sync, source, now = Date.now()) {
+  const health = sync.health?.[source];
+  if (sync.paused || !sync.enabled) return "Paused";
+  if (health?.error) return "Needs attention";
+  if (!health?.checkedAt) return "Awaiting sync";
+  if (now - health.checkedAt > 15 * 60_000) return "Sync overdue";
+  if (!health.resultAt) return "No recent results";
+  if (now - health.resultAt > 24 * 60 * 60_000) return "Results over 24 hours old";
+  return "Receiving results";
+}
+
+export function modelGuide(provider) {
+  return provider === "claude-web"
+    ? "Claude controls the task model. To choose one, use Scheduled → New task → Set up manually → Model, or check your existing task."
+    : "ChatGPT controls the task model. Check your task in Scheduled and choose a model there if offered. Available models depend on your plan and task.";
+}

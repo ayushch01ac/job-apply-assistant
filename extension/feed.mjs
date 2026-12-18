@@ -6,7 +6,7 @@ export const feedAlarm = "local-shortlist";
 export const libraryOrigin = "https://chatgpt.com/*";
 const weekMs = 7 * 24 * 60 * 60 * 1000;
 
-export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => {}) {
+export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => {}, onBatch) {
   if (feed?.format !== "job-apply-assistant/v1" || !Array.isArray(feed.batches) || feed.batches.length > 40) {
     throw new Error("The local bridge did not return a valid shortlist.");
   }
@@ -14,7 +14,7 @@ export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => 
     const createdAt = Date.parse(batch?.publishedAt);
     if (!Number.isFinite(createdAt) || now - createdAt > weekMs || createdAt - now > 5 * 60_000 ||
         !Array.isArray(batch.jobs) || batch.jobs.length > maxJobs) return [];
-    return batch.jobs.flatMap((raw, index) => {
+    const jobs = batch.jobs.flatMap((raw, index) => {
       try {
         if (!webUrl(raw?.url)) throw new Error("Missing or invalid HTTPS application URL.");
         const {company, title, location, requisition, url} = raw;
@@ -27,6 +27,9 @@ export function feedJobs(feed, now = Date.now(), maxJobs = 3, onInvalid = () => 
         return [];
       }
     });
+    // A valid empty report is a search result. An entirely malformed batch isn't.
+    if (jobs.length || !batch.jobs.length) onBatch?.(createdAt);
+    return jobs;
   });
 }
 
@@ -36,7 +39,7 @@ export function libraryFeedId(value) {
   return match?.[1] ?? "";
 }
 
-export async function downloadLibraryFeed(fileId, fetcher = fetch, onInvalid) {
+export async function downloadLibraryFeed(fileId, fetcher = fetch, onInvalid, onBatch) {
   const id = libraryFeedId(fileId);
   if (!id) throw new Error("Enter the private ChatGPT Library feed link or file ID.");
   const response = await fetcher(`https://chatgpt.com/api/library/files/${id}/download`, {
@@ -51,10 +54,10 @@ export async function downloadLibraryFeed(fileId, fetcher = fetch, onInvalid) {
   } catch {
     throw new Error("ChatGPT did not return the feed JSON. Check your ChatGPT sign-in in this browser profile.");
   }
-  return feedJobs(payload, Date.now(), 6, onInvalid);
+  return feedJobs(payload, Date.now(), 6, onInvalid, onBatch);
 }
 
-export async function downloadFeed(token, fetcher = fetch, onInvalid) {
+export async function downloadFeed(token, fetcher = fetch, onInvalid, onBatch) {
   let response;
   try {
     response = await fetcher(feedUrl, {
@@ -74,5 +77,5 @@ export async function downloadFeed(token, fetcher = fetch, onInvalid) {
   } catch {
     throw new Error("The local bridge returned an invalid response.");
   }
-  return feedJobs(payload, Date.now(), 3, onInvalid);
+  return feedJobs(payload, Date.now(), 3, onInvalid, onBatch);
 }

@@ -8,8 +8,8 @@ This project helps a user discover jobs from their résumé and through their ex
 | --- | --- |
 | Job identity, deduplication, manual batch parsing, profile normalization | `extension/model.mjs` |
 | Local PDF extraction and recurring employer-board matching | `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
-| Required recurring task setup and provider URL checks | `extension/schedule.mjs`, `extension/dashboard.*`, `extension/worker.mjs` |
-| Optional CLI scheduling and fallback | `extension/daily.mjs`, `bridge/search.mjs` |
+| Browser account setup, result health and provider URL checks | `extension/schedule.mjs`, `extension/dashboard.*`, `extension/worker.mjs` |
+| Local CLI scheduling, overlap warnings and fallback | `extension/daily.mjs`, `bridge/search.mjs` |
 | Scheduled Library, loopback and browser-chat imports | `extension/feed.mjs`, `extension/web-chat.mjs` |
 | Sync and discovery alarms, setup completion, tab lifecycle, approvals and serialized tracker writes | `extension/worker.mjs` |
 | One-time multi-step runs, destination validation and step limits | `extension/flow.mjs`, `extension/worker.mjs`, `extension/content.js` |
@@ -32,6 +32,8 @@ For setup or scheduling changes, run `node --test extension/tests/discovery.test
 - First install requires a saved résumé, a recurring ChatGPT or Claude task and a matching connected result source. Offer ChatGPT conversation, Claude scheduled task or ChatGPT Library feed. Require explicit user confirmation after they check the next run in Scheduled. The extension has no direct schedule verification API. Never treat a copied prompt or connected destination as proof of a recurring task.
 - Enforce setup in the worker as well as the dashboard. Validate exact provider origins and conversation or task paths, open tab or validated Library feed, site permission and the confirmed source. Preserve completed profiles. Missing completion records, browser matching, generic chats, local pairing and CLI schedules cannot bypass first setup.
 - Guide users through provider scheduling, the two daily times in the displayed time zone, reuse of existing tasks, permission requests and recovery if scheduling or Library support is unavailable. Keep the CLI and desktop MCP bridge optional and outside first install. Do not start a paid CLI run during onboarding.
+- Keep Browser account, Browser employer boards and Local CLI separate. Hosted models are provider-controlled. Never imply that CLI model preferences or fallbacks apply to browser tasks. Search now is a guided one-time prompt, separate from Sync now.
+- Measure freshness from valid batch timestamps, including zero-match results. Keep each source’s health independent and only advance the import timestamp for new jobs. Automatic tab recovery requires opt-in and a confirmed provider conversation. Reset consent on URL changes, respect pause, check permissions and limit retries between local slots.
 - Retain supplemental browser matching, generic conversation imports, manual JSON and desktop connectors after setup. Check exact conversation addresses again in the top frame. Only import explicitly formatted public job shortlists. Some providers deliver each run in a separate conversation.
 - Hide onboarding on completed installs. Keep connection changes under **Job sources → Manage connections** and the single résumé upload under **Autofill profile** after setup.
 - Extract text locally with the bundled PDF.js files. The user explicitly copies and pastes the setup prompt to share résumé text with an assistant. Keep the PDF and extracted text out of job-board requests and public feeds.

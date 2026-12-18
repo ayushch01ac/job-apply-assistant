@@ -53,8 +53,17 @@ test("only the opted-in conversation can supply bounded, recent public job rows"
   await assert.rejects(readWebChat(href), /Reopen/);
   tabs = [tabs[0]];
   await assert.rejects(readWebChat(href), /Open the connected/);
+  let missing = 0;
+  tabs.push({id: 3, url: href, discarded: true});
+  const recover = async tab => {
+    assert.equal(tab.id, 3);
+    missing++;
+    return true;
+  };
+  await assert.rejects(readWebChat(href, undefined, undefined, recover), /Reopening/);
   access = false;
-  await assert.rejects(readWebChat(href), /grant site access/);
+  await assert.rejects(readWebChat(href, undefined, undefined, recover), /grant site access/);
+  assert.equal(missing, 1);
 });
 
 test("recurring onboarding requests a real schedule and validates the provider link", async () => {
@@ -71,4 +80,24 @@ test("recurring onboarding requests a real schedule and validates the provider l
     assert.equal(scheduledConversation("chatgpt-web", url), false);
   }
   assert.equal(scheduledConversation("claude-web", "https://claude.ai/scheduled-task"), false);
+});
+
+test("browser status separates a late sync, stale results, missing reports and partial outages", async () => {
+  const {sourceHealth, modelGuide} = await import("../schedule.mjs");
+  const now = Date.now();
+  const sync = {enabled: true, health: {chat: {checkedAt: now}, library: {checkedAt: now, resultAt: now}}};
+  const status = () => sourceHealth(sync, "chat", now);
+  assert.equal(status(), "No recent results");
+  sync.health.chat.resultAt = now - 25 * 3600_000;
+  assert.equal(status(), "Results over 24 hours old");
+  sync.health.chat.checkedAt -= 16 * 60_000;
+  assert.equal(status(), "Sync overdue");
+  sync.health.chat.error = "No tab";
+  assert.equal(status(), "Needs attention");
+  assert.equal(sourceHealth(sync, "library", now), "Receiving results");
+  sync.paused = true;
+  assert.equal(status(), "Paused");
+  assert.match(modelGuide("claude-web"), /Set up manually/);
+  assert.match(modelGuide("chatgpt-web"), /if offered/);
+  assert.equal(modelGuide("chatgpt"), modelGuide("chatgpt-web"));
 });

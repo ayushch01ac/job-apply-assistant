@@ -1,4 +1,4 @@
-import {initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
+import {isProviderChat, initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
 import {flowDestination, runSteps} from "./flow.mjs";
 import {discoveryAlarm, findResumeJobs, nextSearch} from "./resume-discovery.mjs";
 import {conversationUrl, readWebChat} from "./web-chat.mjs";
@@ -45,18 +45,46 @@ async function pairingToken() {
   return (await chrome.storage.local.get("pairingToken")).pairingToken;
 }
 
+// A sign-in redirect must not generate a new tab on every three-minute poll.
+async function reopenChat(settings, discarded) {
+  if (!settings.autoReopen || !settings.chatConfirmed || !isProviderChat(settings.chatUrl) ||
+      Date.now() < (settings.reopenAfter || 0)) return false;
+  const {setup} = await chrome.storage.local.get("setup");
+  if (!setup?.complete) return false;
+  await savePreferences({reopenAfter: nextSearch()});
+  if (discarded) await chrome.tabs.reload(discarded.id);
+  else await chrome.tabs.create({url: settings.chatUrl, active: false});
+  return true;
+}
+
 async function syncFeed() {
   const settings = await preferences();
   if (settings.paused) throw new Error("Resume extension searches first.");
   if (!settings.enabled) throw new Error("Enable imports in the tracker first.");
+  const health = {};
   try {
     const token = await pairingToken();
     const sources = [];
     const skipped = [];
-    const report = source => reason => skipped.push(`${source} · ${reason}`);
-    if (settings.libraryFeedId) sources.push(readScheduledFeed(settings.libraryFeedId, report("Scheduled")));
-    if (settings.chatUrl) sources.push(readWebChat(settings.chatUrl, report("Web chat")));
-    if (token) sources.push(downloadFeed(token, fetch, report("Desktop")));
+    async function read(key, label, load) {
+      const record = health[key] = {...settings.health?.[key], error: ""};
+      let latest = 0;
+      try {
+        const jobs = await load(reason => skipped.push(`${label} · ${reason}`),
+          timestamp => { latest = Math.max(latest, timestamp); });
+        record.checkedAt = Date.now();
+        record.resultAt = latest || null;
+        return jobs;
+      } catch (error) {
+        record.error = error.message;
+        throw error;
+      }
+    }
+    if (settings.libraryFeedId) sources.push(read("library", "Scheduled", (invalid, batch) =>
+      readScheduledFeed(settings.libraryFeedId, invalid, batch)));
+    if (settings.chatUrl) sources.push(read("chat", "Web chat", (invalid, batch) =>
+      readWebChat(settings.chatUrl, invalid, batch, discarded => reopenChat(settings, discarded))));
+    if (token) sources.push(read("desktop", "Desktop", (invalid, batch) => downloadFeed(token, fetch, invalid, batch)));
     if (!sources.length) throw new Error("Connect a scheduled feed, web conversation or local bridge first.");
     const results = await Promise.allSettled(sources);
     const available = results.filter(result => result.status === "fulfilled");
@@ -89,19 +117,20 @@ async function syncFeed() {
         await autoRunOnTab(tab.id, tab, await contextFor(tab.id));
       }
     }
-    await savePreferences({lastSync: new Date().toISOString(), error: sourceError, skipped, added: batch.added, opened});
+    await savePreferences({health, lastSync: new Date().toISOString(), error: sourceError, skipped,
+      ...(batch.added ? {lastImport: Date.now()} : {}), added: batch.added, opened});
     return {added: batch.added, opened, ...(sourceError ? {sourceError} : {}), ...(skipped.length ? {skipped} : {})};
   } catch (error) {
-    await savePreferences({error: error.message});
+    await savePreferences({health, error: error.message});
     throw error;
   }
 }
 
-async function readScheduledFeed(id, onInvalid) {
+async function readScheduledFeed(id, onInvalid, onBatch) {
   if (!await chrome.permissions.contains({origins: [libraryOrigin]})) {
     throw new Error("Allow Brave to read your private scheduled feed in the tracker.");
   }
-  return downloadLibraryFeed(id, fetch, onInvalid);
+  return downloadLibraryFeed(id, fetch, onInvalid, onBatch);
 }
 
 async function editJob(id, transform) {
@@ -442,13 +471,24 @@ async function changeState(message) {
         throw new Error("Paste the selected assistant’s job-search conversation link.");
       }
       if (!await chrome.permissions.contains({origins: [url.origin + "/*"]})) throw new Error("Grant access to the conversation site first.");
-      await savePreferences({chatUrl: url.href, enabled: true, error: ""});
+      const sync = await preferences();
+      await savePreferences({chatUrl: url.href, enabled: true, error: "", ...(sync.chatUrl === url.href ? {} : {
+        chatConfirmed: false, autoReopen: false, reopenAfter: 0, health: {...sync.health, chat: null}
+      })});
       await scheduleSync();
       return publicState();
     }
+    case "setAutoReopen": {
+      const sync = await preferences();
+      if (message.enabled && (!sync.chatConfirmed || !isProviderChat(sync.chatUrl) || message.url !== sync.chatUrl)) {
+        throw new Error("Confirm this scheduled conversation under Manage connections first.");
+      }
+      await savePreferences({autoReopen: message.enabled === true});
+      return preferences();
+    }
     case "disconnectWebChat": {
       const otherSource = (await preferences()).libraryFeedId || await pairingToken();
-      await savePreferences({chatUrl: "", error: "", ...(otherSource ? {} : {enabled: false, lastSync: null})});
+      await savePreferences({chatUrl: "", chatConfirmed: false, autoReopen: false, error: "", ...(otherSource ? {} : {enabled: false, lastSync: null})});
       await scheduleSync();
       return publicState();
     }
@@ -456,7 +496,9 @@ async function changeState(message) {
       const id = libraryFeedId(message.id);
       if (!id) throw new Error("Enter the ChatGPT Library link or file ID for your scheduled JSON feed.");
       await readScheduledFeed(id);
-      await savePreferences({libraryFeedId: id, enabled: true, error: ""});
+      const sync = await preferences();
+      await savePreferences({libraryFeedId: id, enabled: true, error: "",
+        ...(sync.libraryFeedId === id ? {} : {health: {...sync.health, library: null}})});
       await scheduleSync();
       return publicState();
     }
@@ -517,6 +559,7 @@ async function changeState(message) {
               throw new Error("Open the connected conversation in this browser profile, then try again.");
             }
           }
+          if (!feed) changes.sync = {...sync, chatConfirmed: true};
           next.confirmedProvider = provider;
           if (first && searchRevision) changes.confirmedSearchRevision = searchRevision;
         }

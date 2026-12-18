@@ -40,15 +40,21 @@ export function readChatBlocks(expectedHref, format) {
   return batches;
 }
 
-export async function readWebChat(value, onInvalid) {
+export async function readWebChat(value, onInvalid, onBatch, onMissing) {
   const url = conversationUrl(value);
   const origin = url.origin + "/*";
   if (!await chrome.permissions.contains({origins: [origin]})) throw new Error("Reconnect the conversation to grant site access.");
   const tabs = await chrome.tabs.query({url: origin});
   const tab = tabs.find(item => item.url === url.href && !item.discarded);
-  if (!tab) throw new Error("Open the connected conversation in this browser profile to sync its replies.");
+  if (!tab) {
+    const discarded = tabs.find(item => item.url === url.href && item.discarded);
+    if (await onMissing?.(discarded)) {
+      throw new Error("Reopening the results tab. The next sync will check for replies.");
+    }
+    throw new Error("Open the connected conversation in this browser profile to sync its replies.");
+  }
   const [frame] = await chrome.scripting.executeScript({target: {tabId: tab.id}, func: readChatBlocks, args: [url.href, chatFormat]});
   if (!frame?.result) throw new Error("Reopen the connected conversation and sync again.");
   if (!frame.result.length) throw new Error("Waiting for a formatted job-search reply in the connected conversation.");
-  return feedJobs({format: "job-apply-assistant/v1", batches: frame.result}, Date.now(), 12, onInvalid);
+  return feedJobs({format: "job-apply-assistant/v1", batches: frame.result}, Date.now(), 12, onInvalid, onBatch);
 }
