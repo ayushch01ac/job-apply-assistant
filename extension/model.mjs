@@ -97,7 +97,7 @@ function companyKey(value) {
   return cmp(value.replace(/\s+(?:private limited|pvt\.?\s+ltd\.?|limited|ltd\.?|llp|inc\.?)$/i, ""));
 }
 
-function canonical(value) {
+export function canonical(value) {
   const url = webUrl(value);
   if (!url) return "";
   const platform = portal(value);

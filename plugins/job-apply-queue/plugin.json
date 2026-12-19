@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "job-apply-queue",
-  "version": "1.5.0",
+  "version": "1.6.0",
   "description": "Queue verified jobs for your local Job Apply Assistant browser extension.",
   "extensions": {"com.openai": {"interface": {"displayName": "Job Apply Queue"}}}
 }

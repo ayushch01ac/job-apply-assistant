@@ -6,7 +6,26 @@ Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave,
 
 [First install](#first-install) · [Daily search options](#daily-search-options) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
 
-## Upgrading to 1.5.0
+## Upgrading to 1.6.0
+
+Reload **Job Apply Assistant** from the extensions page in Chrome or Brave, then reopen the tracker. Keep the same extension folder. Existing profiles, approvals, history, scheduled feed links and saved board selections are preserved. There is no new required permission.
+
+- The built-in selection now contains 120 employer boards. If you saved your own selection, **Job sources → Browser employer boards → Choose employer boards → Show defaults** previews the new list. Save only if you want to replace your selection.
+- For signed-in results, open **Job sources → Signed-in job tabs**, select the sites you want, save and allow site access. Leave your search result tabs open and refresh them when needed. Use **Search local sources now** for an immediate check. This does not run an AI search.
+- Look under **Job sources → Review only** and **Local search report**. Existing hosted tasks keep their own instructions. If yours has not already been updated, use **Edit search preferences → Copy update for existing task** and paste into the same assistant.
+- The hosted prompt asks for up to 20 verified jobs per search. It checks employer sites and each named portal separately, including Hirist, Foundit, Shine and Weekday. It prioritizes the last 72 hours, then seven days, then unseen strong matches through 14 days. Results depend on public access and verification. The assistant reports discovery sources, observed outcomes, gaps and review leads in its reply. Only verified jobs belong in the feed. Chat replies use blocks of at most 12 and Library feeds use batches of at most six.
+
+### Reading the local report
+
+Local matches come from public employer boards. The extension checks a maximum of six boards at a time. When an employer supplies a publication date, roles over 14 days old are excluded. Undated roles remain eligible. An update timestamp alone does not establish a posting date. A local search adds up to 20 ranked matches to the tracker without automatically opening them.
+
+**Signed-in job tabs** optionally checks loaded cards from LinkedIn, Naukri, Instahyre, Wellfound, Foundit and Shine in the same browser profile. This feature reads up to five open search tabs per selected site and 100 recognized cards per tab. It does not sign in, refresh pages, paginate or pass your session to a hosted assistant. Hidden cards, unsupported layouts and tabs that have been discarded may yield no readable results. Uncheck a site and save to stop reading it. Manage the underlying site permission separately in the browser if other features no longer need it.
+
+**Review only** keeps up to 20 additional leads per scan, including recognized portal cards and relevant relocation roles where undisclosed pay is allowed but the budget is unverified. Check each link and compensation. **Track for manual review** creates a manual record in **Needs review**. **Dismiss** removes the lead from this list and it may reappear in a later scan. Review leads are local, limited to 100 and retained for up to seven days across scans. Replacing the résumé or changing preferences or selected job sites clears the review list.
+
+**Local search report** groups loaded rows by their first outcome, including duplicates, eligibility filters and overflow. Source failures appear separately. A match may already have arrived through another import by the time the scan completes. The report shows how many were actually added. History covers up to 28 scans over seven days. These counts describe what the extension could read. They cannot measure all vacancies posted across a city.
+
+### Upgrading from before 1.5
 
 Version 1.5 adds optional role suggestions and an exact-question editor. Existing profiles, screening answers, résumé files and employer approvals need no conversion. To keep your current search, leave the suggestions alone.
 
@@ -110,7 +129,7 @@ In **Applications**, expand a queued role by clicking its fit score or details. 
 - **Job sources → Job-search preferences** supports preferred and excluded companies, current-employer exclusion, a cooldown after a recorded rejection, and location priorities. Enter experience as `3 years` or `2–4 years` and target pay as `20+ LPA`. A range uses its upper experience bound or lower salary target. A disclosed salary range must reach the target. Unlisted pay is optional. Relocation requires a qualifying range or a dated, linked estimate when unlisted pay is allowed. Verify the source yourself before relying on an estimate.
 - **Applications → Filters → Within filters** hides roles outside your criteria. Board discovery skips them, while imported roles stay available for review and cannot open automatically. Known closing dates block expired matches. Missing dates do not prove a listing is open.
 - Expand the fit score to see its breakdown. The weights default to 35 for résumé skills, 20 for title, 15 each for experience and pay, 10 for location and 5 for freshness. Change them in preferences, keeping the total at 100. Scores use available data only. A 100 with limited data may reflect a title alone. Location tier and preferred employer take priority over score.
-- **Job sources → Browser employer boards → Choose employer boards** accepts one line per employer. Use a provider, public board ID and label separated by spaces. The six original Greenhouse boards are the defaults. Add `lever`, `ashby` or `smartrecruiters` with the board ID from the employer’s careers page. Save and grant the selected API origins. Only public listings are read. The extension omits browser credentials and sends no résumé, skills or profile. SmartRecruiters reads the first 100 results. Inaccessible boards count as unavailable.
+- **Job sources → Browser employer boards → Choose employer boards** accepts one line per employer. Use a provider, public board ID and label separated by spaces. The default list contains 120 Greenhouse boards. You can save up to 160 boards. Add `lever`, `ashby` or `smartrecruiters` with the board ID from the employer’s careers page. Save and grant the selected API origins. Only public listings are read. The extension omits browser credentials and sends no résumé, skills or profile. SmartRecruiters reads the first 100 results. Inaccessible boards count as unavailable.
 - **Applications** supports search, sort, saved roles and bulk actions. Archive moves eligible roles to Closed. Bulk skip and archive leave completed, active and uncertain applications alone. Open next cycles through filtered queue and review results.
 - **Autofill profile → Saved résumé versions** lets you save up to four named copies in addition to the active PDF. Save your current version before replacing it. A job can suggest a better skill match. Switching is always your choice and changes the profile used for future approvals. The tracker shows the last attached filename when available.
 - **Screening answers** accepts entries such as `What motivates you? = Your own answer`. Custom free text and switching reasons require a user-started fill and exact question labels. They cannot authorize an automated submission. Review them on the form.
@@ -166,7 +185,7 @@ Under **Job sources → Manage connections** you can also select **Signed-in bro
 
 ## What runs after setup?
 
-- **Résumé search** runs after setup, after replacing the PDF and at **12:30 PM and 6 PM** local time while the browser runs. It adds up to twelve new matches per run for manual review. You can pause it separately.
+- **Résumé search** runs after setup, after replacing the PDF and at **12:30 PM and 6 PM** local time while the browser runs. It adds up to 20 new matches per run for manual review. You can pause it separately.
 - **Assistant imports** check enabled sources every 3–12 minutes while the browser is running. The shorter interval applies near local search slots and when the bridge is paired. Repeated batches still update source health without merging unchanged results. Select **Import only** before connecting if you want every listing to wait for manual review. Otherwise, a sync can open up to three application tabs. A desktop bridge must be running for desktop imports.
 - **Pause searches and imports** in the popup or tracker stops local discovery and feed imports. **Resume searches and imports** uses the saved settings. To pause a scheduled task running in your assistant account, use that assistant’s task controls.
 
@@ -256,7 +275,7 @@ With Node.js 22 or later, run `npm start` from the repository root and keep it r
 
 Review the editable search brief and times before checking **Run daily** and saving. The initial brief uses saved search preferences when a role is present. Later preference edits do not change a saved schedule. The brief goes to the CLI in command arguments. Keep secrets out of it. The extension does not attach your PDF.
 
-- The bridge checks every 30 seconds while awake. Default windows begin at 12:30 and 18:00 in the configured zone and last 15 minutes. New settings start with browser time. Existing schedules without a zone retain Asia/Kolkata. Each slot is claimed once, including across restarts. A successful search queues up to three jobs.
+- The bridge checks every 30 seconds while awake. Default windows begin at 12:30 and 18:00 in the configured zone and last 15 minutes. New settings start with browser time. Existing schedules without a zone retain Asia/Kolkata. Each slot is claimed once, including across restarts. A successful search can queue up to 20 jobs from one response in groups of at most three. Restart the bridge if already running to pick up code changes.
 - Unsupported effort retries the same model at default effort. Model unavailability tries your backups, then Opus, Sonnet and Haiku for Claude, then the CLI default. Duplicate IDs are skipped. Selecting `auto` first starts with the CLI default. Authentication, quota and invalid results stop the run. Each attempt has a five-minute timeout. Refresh the panel to see the last result and requested model IDs.
 - This schedule is off by default and can consume plan limits or paid credits. It runs independently of hosted tasks, browser discovery and import pause. Avoid overlapping schedules. To stop it, uncheck **Run daily** and save before disconnecting. Settings live in `daily-search.json` in the bridge data directory.
 

@@ -8,6 +8,7 @@ This project helps a user discover jobs from their résumé and through their ex
 | --- | --- |
 | Job identity, deduplication, manual batch parsing, profile normalization | `extension/model.mjs` |
 | Local PDF extraction and recurring employer-board matching | `extension/local-search.mjs`, `extension/boards.mjs`, `extension/matching.mjs`, `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
+| Opt-in signed-in search tabs, local review leads and search reports | `extension/portals.mjs`, `extension/discovery-view.mjs`, `extension/local-search.mjs` |
 | IndexedDB migration, job edits and saved PDF copies | `extension/tracker-store.mjs` |
 | Queue ranking, opening windows, alerts, dashboard metrics and prompts | `extension/queue.mjs`, `extension/insights.mjs` |
 | Browser account setup, result health and provider URL checks | `extension/schedule.mjs`, `extension/dashboard.*`, `extension/worker.mjs` |
@@ -41,6 +42,9 @@ For setup or scheduling changes, run `node --test extension/tests/discovery.test
 - Extract text locally with the bundled PDF.js files. The user explicitly copies and pastes the setup prompt to share résumé text with an assistant. Keep the PDF and extracted text out of job-board requests and public feeds.
 - Keep the local search’s 12:30 PM and 6 PM slots in the browser’s local time. Restore missing alarms on startup and respect both global pause and source-specific settings. Preserve pairing, feed selection and résumé when pausing. Provider-hosted schedules are managed in the provider account.
 - Use the saved HTTPS listing for **Visit listing** across statuses. Keep the tracked **Open** action available for application workflows. When adding a missing URL, preserve the existing job ID, status and attempts.
+
+- Keep search capacity (20 verified listings per run) distinct from transport limits (6 Library rows, 12 per chat block, 3 per bridge batch) and application tab limits. Keep hosted review leads and search reports outside public feeds.
+- Only inspect rendered job cards in opted-in search tabs on explicitly supported origins, with site permission and a fresh top-frame URL check. Use review-only leads for portal cards and unsupported relocation budgets. Recheck pause, setup and search settings before serialized writes. Never log or retain page text, session data or search URLs.
 
 ## Cost and storage
 

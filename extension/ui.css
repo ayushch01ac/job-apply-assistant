@@ -362,3 +362,11 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
   .tracker-bar .dropdown { position:static; }
   .tracker .job-row:has(.extras details[open]) .job-body { grid-row:1; }
 }
+
+.portal-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; margin:12px 0; }
+.portal-grid label, #report-totals > div { padding:10px; background:#f4f7f6; border-radius:8px; }
+#report-totals strong { display:block; font-variant-numeric:tabular-nums; font-size:19px; }
+#report-sources, #review-leads { max-height:400px; overflow:auto; overflow-wrap:anywhere; }
+#report-sources p, #review-leads article { border-bottom:1px solid #dce5e1; padding:10px 0; margin:0; }
+#review-leads button { padding:6px 12px; margin:4px 6px 0 0; }
+#portal-list input { width:auto; }

@@ -1,6 +1,7 @@
 import {localSearch} from "./local-search.mjs";
 import {copies,saveCopies,getJobs,saveJobs,editJob} from "./tracker-store.mjs";
 import {limits,selectQueue,dueReminders,intervalMinutes} from "./queue.mjs";
+import {selectedPortals} from "./portals.mjs";
 import {boardsFrom} from "./boards.mjs";
 import {assess,localPreferences} from "./matching.mjs";
 import {isProviderChat, initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
@@ -16,7 +17,7 @@ import {additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
-const {runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches}=localSearch({preferences,publicState});
+const {cancelSearch,searching,runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches}=localSearch({preferences,publicState,serial});
 
 let pending = Promise.resolve();
 function serial(work) {
@@ -481,9 +482,41 @@ async function changeState(message) {
       return {file: await encryptBackup({...await getState(), copies:await copies()}, message.passphrase)};
     case "restoreBackup":
       return restoreTracker(message.file, message.passphrase);
+    case "savePortals": {
+      const sites=selectedPortals(message.hosts);
+      const origins=sites.map(site=>"https://"+site.host+"/*");
+      if (origins.length && !await chrome.permissions.contains({origins})) throw Error("Allow access to the selected job sites first.");
+      cancelSearch();
+      await chrome.storage.local.set({portalHosts:sites.map(s=>s.host)});
+      await chrome.storage.local.remove("reviewLeads");
+      await restoreSearchAlarm();
+      return {};
+    }
+    case "scanSources": {
+      const {setup,discovery}=await chrome.storage.local.get(["setup","discovery"]);
+      if (!setup?.complete || !discovery?.terms?.length) throw Error("Finish setup with a readable résumé first.");
+      if (!discovery.enabled || (await preferences()).paused) throw Error("Resume extension and board searches first.");
+      if (searching()) throw Error("A local search is already in progress.");
+      await chrome.alarms.create(discoveryAlarm,{when:Date.now()+1000});
+      return {};
+    }
+    case "reviewLead": {
+      const {reviewLeads=[]}=await chrome.storage.local.get("reviewLeads");
+      const item=reviewLeads.find(row=>row.job.url===message.url);
+      if (!item || item.at<Date.now()-7*86400000) throw Error("This lead has expired. Run a new search.");
+      if (message.track===true) {
+        const before=await getJobs();
+        const batch=mergeJobs(before,[{...item.job,status:"Needs review",source:"manual",scheduled:false,applicationMethod:"manual"}]);
+        // Never downgrade a tracked, verified opening to a manual lead.
+        if (batch.added) await saveJobs(batch.jobs,before);
+      }
+      await chrome.storage.local.set({reviewLeads:reviewLeads.filter(row=>row!==item)});
+      return {};
+    }
     case "saveBoards": {
       const origins = [...new Set(boardsFrom(message.value).map(board=>board.origin+"/*"))];
       if (!await chrome.permissions.contains({origins})) throw Error("Grant access to the selected board APIs first.");
+      cancelSearch();
       await chrome.storage.local.set({boards:message.value});
       if (!(await preferences()).paused) await chrome.alarms.create(discoveryAlarm,{when:Date.now()+1000});
       return {};
@@ -497,12 +530,15 @@ async function changeState(message) {
       const {discovery} = await chrome.storage.local.get("discovery");
       if (!discovery?.terms?.length) throw new Error("Upload a readable résumé first.");
       const enabled = !discovery.enabled;
+      if (!enabled) cancelSearch();
       await chrome.storage.local.set({discovery: {...discovery, enabled, status: enabled ? "Search queued." : "Résumé search paused."}});
       if (enabled && !(await preferences()).paused) await chrome.alarms.create(discoveryAlarm, {when: Date.now() + 1000});
       else await chrome.alarms.clear(discoveryAlarm);
       return {};
     }
     case "removeResume":
+      cancelSearch();
+      await chrome.storage.local.remove("reviewLeads");
       await chrome.storage.local.remove("resume");
       await chrome.storage.local.remove("discovery");
       await chrome.alarms.clear(discoveryAlarm);
@@ -584,6 +620,8 @@ async function changeState(message) {
       await savePreferences({importOnly: message.enabled === true});
       return preferences();
     case "saveSearchPreferences":
+      cancelSearch();
+      await chrome.storage.local.remove("reviewLeads");
       await chrome.storage.local.set({searchPreferences: normalizeSearchPreferences(message.values), searchRevision: crypto.randomUUID()});
       return {};
     case "confirmSearchUpdate": {
@@ -602,6 +640,7 @@ async function changeState(message) {
       return {paused: Boolean((await preferences()).paused)};
     case "setPause": {
       const paused = message.paused === true;
+      if (paused) cancelSearch();
       await savePreferences({paused});
       await scheduleSync();
       if (paused) await chrome.alarms.clear(discoveryAlarm);
@@ -1221,7 +1260,7 @@ if (chrome.alarms) {
     if (!(await chrome.alarms.get(reviewAlarm))) await chrome.alarms.create(reviewAlarm, {periodInMinutes: 1});
   };
   chrome.alarms.onAlarm.addListener(alarm => {
-    if (alarm.name === discoveryAlarm) serial(runResumeSearch).catch(() => {});
+    if (alarm.name === discoveryAlarm) return runResumeSearch().catch(() => {});
     if (alarm.name === feedAlarm) serial(async()=>{await scheduleSync(); await syncFeed();}).catch(() => {});
     if (alarm.name === reviewAlarm) serial(expireRuns).catch(() => {});
   });

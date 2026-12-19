@@ -1,3 +1,4 @@
+import {boardsFrom} from "../boards.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {findResumeJobs, nextSearch, resumeTerms} from "../resume-discovery.mjs";
@@ -19,7 +20,7 @@ test("different résumés select different public jobs and outages allow partial
     assert.ok(!terms.includes("candidate"));
     const {jobs, failed} = await findResumeJobs(terms, fetcher);
     assert.deepEqual(jobs.map(j => j.title), [role]);
-    assert.equal(failed, 5);
+    assert.equal(failed, boardsFrom().length - 1);
     assert.deepEqual((await findResumeJobs(terms, fetcher, jobs)).jobs, []);
   }
 });
@@ -49,4 +50,61 @@ test("Java backend preferences rank stack matches and screen out unrelated roles
     role: "Java Backend Engineer, SDE II", skills: "Spring Boot", experience: "target 3+ years"
   });
   assert.deepEqual(result.jobs.map(job => job.title), ["Software Engineer II", "SDE II", "Backend Engineer"]);
+});
+
+test("expanded catalogue bounds parallelism and counts every outcome once",async()=>{
+  const boards=boardsFrom();
+  assert.equal(new Set(boards.map(b=>b.url)).size,120);
+  assert.throws(()=>boardsFrom(Array.from({length:161},(_,i)=>"greenhouse team"+i+" Example").join("\n")));
+  let running=0,peak=0,detailed=0;
+  const fetcher=async (url,options)=>{
+    assert.equal(options.credentials,"omit");
+    peak=Math.max(peak,++running);
+    await Promise.resolve();
+    running--;
+    const active=url.includes("/gitlab/");
+    if (url.includes("/mongodb/")) throw Error("unavailable");
+    if (url.includes("?content=true")) detailed++;
+    return {ok:true,json:async()=>({jobs:Array.from({length:active?23:1},(_,i)=>({
+      title:"Backend Engineer",location:{name:active?"Example City":"Elsewhere"},
+      absolute_url:"https://example.org/jobs/"+(active?i:"outside"),id:i+1
+    }))})};
+  };
+  const result=await findResumeJobs(["backend"],fetcher,[],{locations:"Example City"});
+  assert.equal(peak,6);
+  assert.equal(detailed,1);
+  assert.equal(result.jobs.length,20);
+  assert.equal(result.failed,1);
+  assert.deepEqual(result.report.counts,{matched:20,overflow:3,location:118});
+  for (const source of result.report.sources)
+    assert.equal(Object.values(source.counts).reduce((a,b)=>a+b,0),source.total);
+});
+
+test("review is independent of verified matches and honors hard exclusions",async()=>{
+  const rows=[
+    ["Away",""], ["Away","CTC: 10 LPA"], ["Away","CTC: 45 LPA"],["Home","6+ years of experience"],
+    ["Home","",16],["Home","",10],["Home","",1],["Home","",1]
+  ];
+  const fetcher=async()=>({ok:true,json:async()=>({jobs:rows.map(([name,content,days],i)=>({
+    id:i+1,absolute_url:"https://example.org/jobs/"+i,title:"Backend Engineer",location:{name},content,
+    first_published:days && new Date(Date.now()-days*86400000).toISOString()
+  }))})});
+  const portals=[{name:"Fixture",portal:true,rows:[{company:"Test",title:"Backend Engineer",id:1,location:{name:"Home"},
+    absolute_url:"https://example.org/jobs/portal"},{title:"Closed",company:"Test",id:2,closed:true,absolute_url:"https://example.org/jobs/closed"}]}];
+  const result=await findResumeJobs(["backend"],fetcher,[{url:"https://example.org/jobs/7"}],
+    {locations:"Home",relocation:"Away",relocationMin:"30",experience:"3 years"},"greenhouse fixture Fixture",portals);
+  assert.deepEqual(result.jobs.map(j=>j.requisition),["7","6","3"]);
+  assert.equal(result.review.length,2);
+  assert.equal(result.report.dates.older,1);
+  assert.equal(result.report.dates.undated,6);
+  assert.equal(Object.values(result.report.dates).reduce((a,b)=>a+b),10);
+  assert.equal(result.review[0].site,"Fixture");
+  assert.match(result.review[1].reason,/budget/);
+  assert.deepEqual(result.report.counts,{matched:3,salary:1,review:2,experience:1,older:1,duplicate:1,closed:1});
+});
+
+test("a total outage is distinguishable from a successful empty scan",async()=>{
+  const result=await findResumeJobs([],async()=>{throw Error("offline");},[],{},"greenhouse sample Example");
+  assert.equal(result.report.failed,result.report.sources.length);
+  assert.match(result.report.sources[0].error,/unavailable/);
 });

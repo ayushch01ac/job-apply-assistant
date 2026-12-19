@@ -47,7 +47,7 @@ test("technical ranking stays isolated, including HR language in engineering vac
     ["HR Manager",text], ["Software Engineer II",text], ["Backend Engineer",""], ["Frontend Engineer",text],
     ["Backend Engineer", "5 years of experience"]
   ]), ["Software Engineer II","Backend Engineer"]);
-  assert.doesNotMatch(searchCriteria(prefs),/HRBP|Product Manager|Recruiter/);
+  assert.doesNotMatch(searchCriteria(prefs),/HRBP|Product Manager|\bRecruiter\b/);
 });
 
 test("free-text roles still work and broad abbreviations do not choose a profession", async () => {

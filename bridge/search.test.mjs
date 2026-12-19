@@ -78,3 +78,19 @@ test("local CLI uses the selected timezone and preserves older schedules",async(
   assert.equal(validate(config).timeZone,"Asia/Kolkata");
   assert.throws(()=>validate({...config,timeZone:"Not/AZone"}));
 });
+
+test("one 20-role search stays inside the three-job bridge protocol",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"daily-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const jobs=Array.from({length:20},(_,i)=>({company:"Fixture",title:"Engineer",url:"https://example.org/"+i}));
+  const groups=[];
+  let calls=0;
+  const runner=scheduler(dir,batch=>{groups.push(batch.jobs);return {queued:batch.jobs.length};},
+    settings=>search(settings,async()=>{calls++;return JSON.stringify({jobs});}));
+  runner.configure(config);
+  await runner.tick(new Date("2026-12-18T07:00:00Z"));
+  assert.equal(calls,1);
+  assert.deepEqual(groups.map(g=>g.length),[3,3,3,3,3,3,2]);
+  assert.deepEqual(groups.flat(),jobs);
+  await assert.rejects(search(config,async()=>JSON.stringify({jobs:[...jobs,jobs[0]]})));
+});

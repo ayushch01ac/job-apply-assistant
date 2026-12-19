@@ -15,7 +15,7 @@ try {
   await cp(new URL("../extension/",import.meta.url),extension,{recursive:true});
   const manifestPath=join(extension,"manifest.json");
   const manifest=JSON.parse(await readFile(manifestPath,"utf8"));
-  manifest.host_permissions.push("https://chatgpt.com/*",new URL(listing).origin+"/*");
+  manifest.host_permissions.push("https://www.linkedin.com/*","https://chatgpt.com/*",new URL(listing).origin+"/*");
   await writeFile(manifestPath,JSON.stringify(manifest));
   context=await chromium.launchPersistentContext(join(dir,"profile"),{
     channel:"chromium",headless:true,ignoreDefaultArgs:["--disable-extensions"],
@@ -175,6 +175,36 @@ try {
   assert.equal(await page.inputValue("#job-sort"),"added");
   await page.click('a[href="#analytics"]');
   await page.waitForSelector("#stats .metric");
+  // Render a synthetic signed-in search without making a portal request.
+  const jobsTab=await context.newPage();
+  await jobsTab.goto("https://www.linkedin.com/jobs/search/?keywords=fixture");
+  await jobsTab.setContent(`<article class="job-card-container">
+      <a href="/jobs/view/12345/?tracking=discard">Backend Engineer</a>
+      <div class="artdeco-entity-lockup__subtitle">Example</div>
+      <div class="job-card-container__metadata-item">Sample City</div>
+    </article>`);
+  await page.click('a[href="#sources"]');
+  await page.click("#portal-settings summary");
+  await page.check('#portal-list input[value="www.linkedin.com"]');
+  await page.click("#portals button");
+  await page.waitForFunction(()=>document.querySelector("#portal-state").textContent.includes("1 selected"));
+  await page.evaluate(async()=>{
+    const {readPortals}=await import("./portals.mjs");
+    const {findResumeJobs}=await import("./resume-discovery.mjs");
+    const sites=await readPortals((await chrome.storage.local.get("portalHosts")).portalHosts);
+    const mock=async()=>({ok:true,json:async()=>({jobs:[]})});
+    const {report,review}=await findResumeJobs(["backend"],mock,[],{},"greenhouse fixture Fixture",sites);
+    await chrome.storage.local.set({reviewLeads:review.map(row=>({...row,at:report.at})),
+      searchReports:[{...report,added:0,duplicatesAtImport:0}]});
+  });
+  await page.waitForSelector('#review-leads a[href="https://www.linkedin.com/jobs/view/12345/"]');
+  assert.match(await page.textContent("#report-summary"),/1 listings? checked/);
+  await page.click('#review-leads button:text-is("Track for manual review")');
+  await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="0");
+  const manual=await page.evaluate(async()=> (await (await import("./bridge.mjs")).request("jobs")).at(-1));
+  assert.equal(manual.status,"Needs review");
+  assert.equal(manual.applicationMethod,"manual");
+  assert.equal(manual.scheduled,false);
   assert.deepEqual(errors,[]);
   console.log("Disposable browser checks passed.");
 } finally {

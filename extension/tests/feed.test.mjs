@@ -82,3 +82,16 @@ test("only recent valid reports count for search freshness, including zero match
   assert.deepEqual(incoming, [job]);
   assert.deepEqual(dates, [Date.parse(recent), Date.parse(empty)]);
 });
+
+test("a split 20-job Library run imports once and preserves existing applications",async()=>{
+  const rows=Array.from({length:20},(_,i)=>({...job,requisition:String(i+100),url:"https://example.org/job/"+i}));
+  const batches=[0,6,12,18].map(i=>batch(new Date().toISOString(),rows.slice(i,i+6)));
+  const data=await downloadLibraryFeed("libfile_"+"a".repeat(32),async()=>({ok:true,text:async()=>JSON.stringify(feed(batches))}));
+  const history=mergeJobs([],[{...rows[0],status:"Applied",appliedDate:"2026-01-01"}]).jobs;
+  const result=mergeJobs(history,data);
+  assert.equal(result.added,19);
+  assert.equal(result.jobs[0].status,"Applied");
+  assert.equal(result.jobs[0].appliedDate,"2026-01-01");
+  assert.equal(mergeJobs(result.jobs,data).added,0);
+  assert.equal(feedJobs(feed([batch(new Date().toISOString(),rows)]),Date.now(),6).length,0);
+});

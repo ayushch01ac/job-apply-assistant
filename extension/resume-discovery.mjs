@@ -1,7 +1,8 @@
 import {boardsFrom,boardRows} from "./boards.mjs";
 import {guideFor, matchingGuides, resumePhrases, titleMatches} from "./roles.mjs";
-import {skillSet,assess,boardDetails,rank,technicalSkills} from "./matching.mjs";
-export {locationTier} from "./matching.mjs";
+import {locationTier,skillSet,assess,boardDetails,rank,technicalSkills} from "./matching.mjs";
+import {canonical,webUrl} from "./model.mjs";
+export {locationTier};
 import {normalizeSearchPreferences} from "./search.mjs";
 
 export const discoveryAlarm = "resume-job-search";
@@ -48,7 +49,19 @@ function titleScore(title, terms) {
   return score;
 }
 
-export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig) {
+export const searchLimit = 20;
+
+function primaryReason(reasons) {
+  if (reasons.includes("Excluded employer")) return "excluded";
+  if (reasons.includes("Past closing date")) return "closed";
+  if (reasons.includes("Experience minimum too high")) return "experience";
+  if (reasons.includes("Below salary target") || reasons.includes("Pay undisclosed")) return "salary";
+  return "location";
+}
+
+// Process each response before taking another board, so only a few full
+// descriptions are in memory at a time. Keep the counts even on partial runs.
+export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal) {
   const prefs = {...normalizeSearchPreferences(values),blocked:values.blocked};
   const preferred = new Set(resumeTerms([prefs.role, prefs.skills].join(" ")));
   const keywords = new Set(terms);
@@ -58,37 +71,107 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
   const explicitGuides = guides.length && prefs.role.trim() &&
     prefs.role.split(/[,;|\n]/).filter(part => part.trim()).every(guideFor);
   const stackTerms = technicalSkills.filter(skill => preferred.has(skill.toLowerCase()));
-  const known = new Set(tracked.flatMap(job => [job.url, job.company + "/" + job.requisition]));
-  const results = await Promise.allSettled(boardsFrom(boardConfig).map(async board => {
-    const {company} = board;
-    const jobs = await boardRows(board,fetcher);
-    return jobs.flatMap(row => {
-      if (!row?.id || typeof row.title !== "string" || !/^https:\/\//i.test(row.absolute_url)) return [];
-      if (known.has(row.absolute_url) || known.has(company + "/" + row.id)) return [];
-      const related = guides.length && titleMatches(row.title, guides);
-      if (explicitGuides && !related) return [];
-      const job = {company, title:row.title, requisition:String(row.id), url:row.absolute_url,
-        location:row.location?.name || "", ...boardDetails(row.content,row.title,backendRole), ...row.details};
-      const fit = assess(job,prefs,knownSkills);
-      if (fit.reasons.length) return [];
-      let score = titleScore(row.title, keywords) + titleScore(row.title, preferred) + (related ? 8 : 0);
-      if (backendRole) {
-        const title = words(row.title).join(" ");
-        if (/\b(intern|internship|staff|principal|director|manager|frontend|mobile|android|ios|qa|sdet|test|support)\b/.test(title)) return [];
-        const stack = stackTerms.some(skill => job.preferredSkills?.includes(skill));
-        const backend = /\b(backend|microservices|server side|apis?)\b/.test(title);
-        if (!backend && !(stack && /\b(software|sde|developer|platform|java|jvm)\b/.test(title))) return [];
-        score += (stack ? 8 : 0) + (backend ? 4 : 0) + (/\bii\b/.test(title) ? 2 : 0);
-      }
-      if (score < 2) return [];
-      const description = new Set(words(String(row.content ?? "")));
-      for (const term of preferred) if (description.has(term)) score++;
-      return [{fit,score,updated:Date.parse(row.updated_at) || 0,job}];
-    });
-  }));
-  const available = results.filter(r => r.status === "fulfilled");
-  const failed = results.length - available.length;
-  if (!available.length) throw new Error("Employer boards unavailable.");
-  const matches = available.flatMap(r => r.value).sort((a, b) => a.fit.tier - b.fit.tier || Number(b.fit.preferred)-Number(a.fit.preferred) || b.score - a.score || rank(a,b) || b.updated - a.updated);
-  return {jobs: matches.slice(0, 12).map(match => match.job), failed};
+  const known=new Set(tracked.flatMap(j=>[canonical(j.url),j.company+"/"+j.requisition]));
+  const boards=boardsFrom(boardConfig);
+  const sources=[], matches=[], reviews=[];
+  const rechecked=new Set();
+  const dates={};
+  const now=Date.now();
+  const cutoff=now-14*86400000;
+  const places=prefs.locations.split(/[,;|]/).filter(s=>s.trim()).length;
+  const relocation=place=>prefs.relocation && prefs.relocationMin &&
+    locationTier(place,prefs,Number(prefs.relocationMin))===places;
+  const mayMatch=boards.length>24 && prefs.locations ? row=>
+    !(Date.parse(row.first_published)<cutoff) &&
+    locationTier(row.location?.name || "",prefs,Number(prefs.relocationMin)||0)>=0 : undefined;
+  function consider(row,source) {
+    const company=source.portal ? row?.company : source.name;
+    if (!company || !row?.id || typeof row.title!=="string" || !row.title.trim() ||
+        !webUrl(row.absolute_url) || row.absolute_url.length>2000 ||
+        /\/careers\/success\//i.test(row.absolute_url)) return "invalid";
+    const key=canonical(row.absolute_url);
+    if (!rechecked.has(key)) {
+      const date=row.details?.postedDate;
+      const bucket=!date ? "undated" : Date.parse(date)<cutoff ? "older" : date;
+      dates[bucket]=(dates[bucket]||0)+1;
+      rechecked.add(key);
+    }
+    if (row.closed) return "closed";
+    if (known.has(key) || (!source.portal && known.has(company+"/"+row.id))) return "duplicate";
+    if (row.details?.postedDate && Date.parse(row.details.postedDate)<cutoff) return "older";
+    const location=row.location?.name || "";
+    const tier=locationTier(location,prefs,Number(prefs.relocationMin)||0);
+    if (tier<0 && !(source.portal && !location)) return "location";
+    const related = guides.length && titleMatches(row.title, guides);
+    if (explicitGuides && !related) return "role";
+    const job={company,title:row.title,requisition:source.portal ? "" : String(row.id),url:row.absolute_url,
+      location,...boardDetails(row.content,row.title,backendRole),...row.details};
+    const fit=assess(job,prefs,knownSkills);
+    const checkPay=prefs.includeUnlisted && job.salaryType==="unlisted" && relocation(location);
+    const reasons=fit.reasons.filter(r=>!(r==="Outside location or relocation budget" &&
+      (checkPay || (source.portal && !location))));
+    if (reasons.length) return relocation(location) && reasons.length===1 && reasons[0].startsWith("Outside") ?
+      "salary" : primaryReason(reasons);
+    let score = titleScore(row.title, keywords) + titleScore(row.title, preferred) + (related ? 8 : 0);
+    if (backendRole) {
+      const title = words(row.title).join(" ");
+      if (/\b(intern|internship|staff|principal|director|manager|frontend|mobile|android|ios|qa|sdet|test|support)\b/.test(title)) return "role";
+      const stack = stackTerms.some(skill => job.preferredSkills?.includes(skill));
+      const backend = /\b(backend|microservices|server side|apis?)\b/.test(title);
+      if (!backend && !(stack && /\b(software|sde|developer|platform|java|jvm)\b/.test(title))) return "role";
+      score += (stack ? 8 : 0) + (backend ? 4 : 0) + (/\bii\b/.test(title) ? 2 : 0);
+    }
+    if (score < 2) return "role";
+    const description = new Set(words(String(row.content ?? "")));
+    for (const term of preferred) if (description.has(term)) score++;
+    const age=(now-Date.parse(job.postedDate))/86400000;
+    const freshness=age<=3 ? 0 : age<=7 ? 1 : Number.isFinite(age) ? 2 : 3;
+    const entry={fit,score,tier:tier<0 ? places+1 : tier,freshness,updated:Date.parse(row.updated_at)||0,job,source};
+    known.add(key);
+    if (checkPay || source.portal) {
+      entry.reason=[source.portal && "Check listing and eligibility",checkPay && "Confirm relocation budget"].filter(Boolean).join(" · ");
+      reviews.push(entry);
+    } else matches.push(entry);
+    return null;
+  }
+  const count=(source,outcome)=>source.counts[outcome]=(source.counts[outcome]||0)+1;
+  function collect(source,rows) {
+    source.total=rows.length;
+    for (const row of rows) {
+      let outcome;
+      try { outcome=consider(row,source); } catch { outcome="invalid"; }
+      if (outcome) count(source,outcome);
+    }
+  }
+  const pending=boards.values();
+  async function scan() {
+    for (const board of pending) {
+      const source={name:board.company,counts:{},total:0};
+      sources.push(source);
+      if (signal?.aborted) {source.error="Time limit";continue;}
+      try {
+        const rows=await boardRows(board,fetcher,signal,mayMatch);
+        collect(source,rows);
+      } catch { source.error="Board unavailable"; }
+    }
+  }
+  await Promise.all(Array.from({length:Math.min(6,boards.length)},scan));
+  for (const {rows,...site} of portalResults) {
+    const source={...site,counts:{}};
+    sources.push(source);
+    collect(source,rows);
+  }
+  const compare=(a,b)=>a.tier-b.tier || a.freshness-b.freshness || Number(b.fit.preferred)-Number(a.fit.preferred) ||
+    b.score-a.score || rank(a,b) || b.updated-a.updated || a.job.url.localeCompare(b.job.url);
+  function shortlist(entries,outcome) {
+    entries.sort(compare).forEach(({source},i)=>count(source,i<searchLimit ? outcome : "overflow"));
+    return entries.slice(0,searchLimit);
+  }
+  const jobs=shortlist(matches,"matched").map(m=>m.job);
+  const review=shortlist(reviews,"review").map(({job,reason,source})=>({job,reason,site:source.name}));
+  const failed=sources.filter(s=>s.error).length;
+  const report={at:now,dates,sources,failed,total:sources.reduce((n,s)=>n+s.total,0),counts:{}};
+  for (const source of sources) for (const [key,n] of Object.entries(source.counts))
+    report.counts[key]=(report.counts[key]||0)+n;
+  return {jobs,review,failed,report,rechecked};
 }

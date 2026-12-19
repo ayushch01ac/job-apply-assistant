@@ -479,7 +479,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   globalThis.fetch = async url => ({ok: true, json: async () => ({jobs: url.includes("/gitlab/") ?
     [1, 2].map(id => ({id, title: "Backend Engineer", absolute_url: "https://example.org/board/" + id})) : []})});
   await chrome.storage.local.set({searchPreferences: {}, discovery: {enabled: true, terms: ["backend"]}});
-  onAlarm({name: "resume-job-search"});
+  await onAlarm({name: "resume-job-search"});
   const localJob = await get("1");
   globalThis.fetch = fetchFeed;
   assert.equal(localJob.source, "board");
@@ -575,4 +575,39 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal((await chrome.storage.session.get(trackedKey))[trackedKey], undefined);
   assert.equal(tabs.size, firstTab + 1);
   assert.deepEqual(createdTabs.at(-1), {url: listing, active: true});
+
+  await assert.rejects(send({type:"savePortals",hosts:["www.linkedin.com.example.org"]}),/supported/);
+  await send({type:"savePortals",hosts:["www.linkedin.com"]});
+  await send({type:"saveBoards",value:"greenhouse test Fixture"});
+  await chrome.storage.local.set({discovery:{enabled:true,terms:["backend"]},searchPreferences:{}});
+  openTabs=[{id:812,url:"https://www.linkedin.com/jobs/search/"}];
+  const leadUrl="https://www.linkedin.com/jobs/view/4102/";
+  chrome.scripting.executeScript=async()=>[{result:[{id:4102,company:"Test",title:"Backend Engineer",absolute_url:leadUrl}]}];
+  let unblock;
+  const started=new Promise(resolve=>{
+    globalThis.fetch=()=>new Promise(done=>{unblock=done;resolve();});
+  });
+  const pendingSearch=onAlarm({name:"resume-job-search"});
+  await started;
+  await send({type:"setPause",paused:true});
+  await assert.rejects(send({type:"scanSources"}),/Resume/);
+  unblock({ok:true,json:async()=>({jobs:[]})});
+  await pendingSearch;
+  assert.equal((await chrome.storage.local.get("reviewLeads")).reviewLeads,undefined);
+  await send({type:"setPause",paused:false});
+  globalThis.fetch=async()=>({ok:true,json:async()=>({jobs:[]})});
+  await onAlarm({name:"resume-job-search"});
+  const state=await chrome.storage.local.get(["searchReports","reviewLeads"]);
+  assert.equal(state.searchReports[0].counts.review,1);
+  assert.equal(state.reviewLeads[0].job.url,leadUrl);
+  assert.equal((await send({type:"jobs"})).some(j=>j.url===leadUrl),false);
+  await send({type:"reviewLead",url:leadUrl,track:true});
+  const lead=(await send({type:"jobs"})).at(-1);
+  assert.equal(lead.status,"Needs review");
+  assert.equal(lead.applicationMethod,"manual");
+  assert.equal(lead.scheduled,false);
+  await assert.rejects(send({type:"setJobScheduled",jobId:lead.id,url:lead.url,enabled:true}));
+  await assert.rejects(send({type:"reviewLead",url:leadUrl,track:true}),/expired/);
+  globalThis.fetch=fetchFeed;
+  chrome.scripting.executeScript=originalScript;
 });

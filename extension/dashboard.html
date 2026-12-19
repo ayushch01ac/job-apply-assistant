@@ -384,13 +384,40 @@
         <p class="muted">Matches résumé keywords on selected public boards at 12:30 PM and 6 PM local time while your browser runs. No AI usage.</p>
         <details><summary>Choose employer boards</summary>
           <form id="boards"><label>Provider, board ID and company name
-            <textarea id="board-config" required rows="7" maxlength="4000" spellcheck="false"></textarea>
+            <textarea id="board-config" required rows="7" maxlength="32000" spellcheck="false"></textarea>
           </label>
-          <p>Use greenhouse, lever, ashby or smartrecruiters, followed by the public board ID and display name. For example, <code>lever example Example Corp</code>. Use one line per company.</p>
+          <p>Use greenhouse, lever, ashby or smartrecruiters, followed by the public board ID and display name. For example, <code>lever example Example Corp</code>. Use one line per company, up to 160. Show defaults previews 120 public boards. Save to replace your selection.</p>
           <button>Save boards</button> <button type="button" class="secondary" id="board-defaults">Show defaults</button></form>
         </details>
         <p id="board-status" role="status"></p>
         <button id="board-toggle" type="button" class="secondary" hidden></button>
+        <button id="scan-sources" type="button">Search local sources now</button>
+        <details id="portal-settings">
+          <summary>Signed-in job tabs <span id="portal-state" class="muted"></span></summary>
+          <p>Open your searches in this browser and sign in where needed. Select sites to read loaded listing cards at each local search. Refresh those tabs for new results. No sign-in details, cookies or résumé text are transferred.</p>
+          <form id="portals">
+            <div class="portal-grid" id="portal-list"></div>
+            <button type="submit">Save site selection</button>
+          </form>
+          <p class="muted">Up to five open search tabs per site and 100 cards per tab. Uncheck a site and save to stop reading it. Browser permissions for other features stay unchanged.</p>
+        </details>
+      </div>
+      <div class="source-panel">
+        <h3>Review only <span id="review-count" class="source-tag"></span></h3>
+        <p class="muted">Check the listing and pay before tracking. These leads stay outside automatic applications. Hosted search leads appear separately in your assistant’s reply.</p>
+        <div id="review-leads"></div>
+      </div>
+      <div class="source-panel">
+        <h3>Local search report</h3>
+        <p class="muted">Counts cover loaded listings, including previously seen jobs. Each listing has one outcome. Hosted searches report separately in the assistant.</p>
+        <label>Run <select id="report-run" class="status-select"></select></label>
+        <p id="report-summary" role="status"></p>
+        <div id="report-totals" class="portal-grid"></div>
+        <details><summary>Posting dates across all sources</summary>
+          <p>Unique listing links before fit filters, grouped by published date where available. Missing dates and older postings are counted separately.</p>
+          <p id="report-dates" class="muted"></p>
+        </details>
+        <details><summary>Breakdown by source</summary><div id="report-sources"></div></details>
       </div>
       <details id="daily-search">
         <summary>Local CLI · Advanced <span id="cli-state" class="source-tag">Optional</span></summary>

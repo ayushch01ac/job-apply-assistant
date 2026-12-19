@@ -1,3 +1,4 @@
+import {bindDiscovery} from "./discovery-view.mjs";
 import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
 import {localPreferences,skillSet} from "./matching.mjs";
 import {jobExtras,renderInsights,visibleJobs,hiringStages,inApplied,appliedTime,latestEvent,trackerTime} from "./insights.mjs";
@@ -579,7 +580,7 @@ async function copySearch(update) {
   if (!text && !update) throw new Error("Choose a PDF with selectable text.");
   const provider = find("setup-provider").value;
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const criteria = provider==="chatgpt" ? searchCriteria(savedSearch).replace("up to twelve","up to six") : searchCriteria(savedSearch);
+  const criteria = searchCriteria(savedSearch);
   let instructions;
   if (conversationSources.includes(provider)) {
     instructions = webSearchPrompt(criteria, timezone, update, recurringSources.includes(provider),
@@ -593,7 +594,8 @@ async function copySearch(update) {
     } else {
       task = "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
     }
-    instructions = [task, criteria, metadataPrompt, "Use only public listings. Do not send emails or submit applications.",
+    instructions = [task, criteria, metadataPrompt,
+      provider === "chatgpt" && "Split up to 20 verified jobs per run into uniquely numbered parts of at most six jobs each. Publish a single empty batch for a successful empty run only. Retain the newest 40 batches within seven days under 450,000 characters.", "Use only public listings. Do not send emails or submit applications.",
       provider !== "chatgpt" && "Call queue_jobs in groups of up to three."].filter(Boolean).join("\n\n");
   }
   const prompt = [instructions, text && "Résumé supplied for matching:", text].filter(Boolean).join("\n\n");
@@ -1166,6 +1168,7 @@ try {
   renderSetup(setup);
   setEmployers(approvedEmployers);
   await refreshCopies();
+  await bindDiscovery({element,listingLink,run,show});
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.searchRevision || changes.sourceRevisions || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
