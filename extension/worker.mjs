@@ -17,7 +17,7 @@ import {additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
-const {cancelSearch,searching,runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches}=localSearch({preferences,publicState,serial});
+const {cancelSearch,runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches}=localSearch({preferences,publicState,serial});
 
 let pending = Promise.resolve();
 function serial(work) {
@@ -487,17 +487,12 @@ async function changeState(message) {
       const origins=sites.map(site=>"https://"+site.host+"/*");
       if (origins.length && !await chrome.permissions.contains({origins})) throw Error("Allow access to the selected job sites first.");
       cancelSearch();
-      await chrome.storage.local.set({portalHosts:sites.map(s=>s.host)});
-      await chrome.storage.local.remove("reviewLeads");
+      const {portalHosts=[],reviewLeads=[]}=await chrome.storage.local.get(["portalHosts","reviewLeads"]);
+      const removed=selectedPortals(portalHosts).filter(site=>!sites.includes(site));
+      const update={portalHosts:sites.map(s=>s.host)};
+      if (removed.length) update.reviewLeads=reviewLeads.filter(row=>!removed.some(site=>site.name===row.site));
+      await chrome.storage.local.set(update);
       await restoreSearchAlarm();
-      return {};
-    }
-    case "scanSources": {
-      const {setup,discovery}=await chrome.storage.local.get(["setup","discovery"]);
-      if (!setup?.complete || !discovery?.terms?.length) throw Error("Finish setup with a readable résumé first.");
-      if (!discovery.enabled || (await preferences()).paused) throw Error("Resume extension and board searches first.");
-      if (searching()) throw Error("A local search is already in progress.");
-      await chrome.alarms.create(discoveryAlarm,{when:Date.now()+1000});
       return {};
     }
     case "reviewLead": {
@@ -1203,8 +1198,11 @@ async function expireRuns(now = Date.now()) {
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   const fromExtensionPage = !sender.tab || sender.url?.startsWith(chrome.runtime.getURL(""));
-  if (fromExtensionPage && message?.type === "runApplication") {
-    runApplication(message).then(result => respond({ok: true, result}), error => respond({ok: false, error: error.message}));
+  // A scan only serializes its commit. Waiting for it inside serial() would
+  // block the commit itself and prevent the user from pausing a slow scan.
+  if (fromExtensionPage && ["scanSources","runApplication"].includes(message?.type)) {
+    const work=message.type==="scanSources" ? runResumeSearch(true) : runApplication(message);
+    work.then(result => respond({ok: true, result}), error => respond({ok: false, error: error.message}));
     return true;
   }
   serial(async () => {

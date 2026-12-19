@@ -16,21 +16,39 @@ export function localSearch({preferences,publicState,serial}) {
   let current;
   function cancelSearch() { current?.abort(); }
   function searching() { return Boolean(current && !current.signal.aborted); }
-  async function runResumeSearch() {
-    if (searching()) return;
+  async function runResumeSearch(manual=false) {
+    if (searching()) {
+      if (manual) throw Error("A local search is already in progress.");
+      return;
+    }
     const controller=new AbortController();
     current=controller;
+    const started=Date.now();
+    const progress=async (done=0,total=0)=>{
+      if (controller.signal.aborted) return;
+      await chrome.storage.session.set({scanProgress:{started,done,total}});
+    };
+    let running=false;
     try {
       const state=await chrome.storage.local.get(configKeys);
-      if (!active(state) || (await preferences()).paused || controller.signal.aborted) return;
+      if (!state.setup?.complete || !state.discovery?.terms?.length) {
+        if (manual) throw Error("Finish setup with a readable résumé first.");
+        return;
+      }
+      if (!active(state) || (await preferences()).paused || controller.signal.aborted) {
+        if (manual) throw Error("Resume local search and global searches first.");
+        return;
+      }
+      running=true;
+      await progress();
       await chrome.alarms.create(discoveryAlarm,{when:nextSearch()});
       const jobs=await getJobs();
       const searchPreferences=localPreferences(state.searchPreferences,jobs,state.profile?.employer);
       const portals=await readPortals(state.portalHosts ?? [],controller.signal);
       if (controller.signal.aborted) return;
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
-      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal);
-      await serial(async()=>{
+      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal,progress);
+      const committed=await serial(async()=>{
         const latest=await chrome.storage.local.get([...configKeys,"searchReports","reviewLeads"]);
         if (controller.signal.aborted || !active(latest) || snapshot(latest)!==snapshot(state) || (await preferences()).paused) return;
         const before=await getJobs();
@@ -54,16 +72,23 @@ export function localSearch({preferences,publicState,serial}) {
         const summary=report.failed===report.sources.length ? "All sources unavailable." :
           batch.added+" new matches · "+result.review.length+" for review · "+report.failed+" unavailable sources.";
         await chrome.storage.local.set({discovery:{...latest.discovery,status:new Date().toLocaleString()+" · "+summary},searchReports,reviewLeads});
-        await alertMatches(batch.jobs.slice(before.length),searchPreferences,state.discovery.terms);
+        await alertMatches(batch.jobs.slice(before.length),searchPreferences,state.discovery.terms).catch(()=>{});
+        return true;
       });
-    } catch {
+      return {completed:Boolean(committed)};
+    } catch (error) {
+      if (!running) throw error;
       await serial(async()=>{
         const {discovery}=await chrome.storage.local.get("discovery");
         if (!controller.signal.aborted && discovery?.enabled)
           await chrome.storage.local.set({discovery:{...discovery,status:"Search failed. Retrying at the next scheduled time."}});
       });
+      if (manual) throw Error("Local search could not finish. Check your board list and site access, then try again.");
     } finally {
-      if (current===controller) current=null;
+      if (current===controller) {
+        current=null;
+        await chrome.storage.session.remove("scanProgress");
+      }
     }
   }
 
@@ -120,5 +145,5 @@ export function localSearch({preferences,publicState,serial}) {
     if (count) await alertUser(count+" new strong match(es). Open Applications to review.");
   }
 
-  return {cancelSearch,searching,runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches};
+  return {cancelSearch,runResumeSearch,restoreSearchAlarm,saveResume,alertUser,alertMatches};
 }

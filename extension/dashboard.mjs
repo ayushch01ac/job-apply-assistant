@@ -1,4 +1,4 @@
-import {bindDiscovery} from "./discovery-view.mjs";
+import {bindDiscovery,showSource} from "./discovery-view.mjs";
 import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
 import {localPreferences,skillSet} from "./matching.mjs";
 import {jobExtras,renderInsights,visibleJobs,hiringStages,inApplied,appliedTime,latestEvent,trackerTime} from "./insights.mjs";
@@ -66,6 +66,7 @@ function run(action) {
     catch (error) { show(error.message, true); }
     finally {
       control.disabled = false;
+      if (control === find("scan-sources")) renderBoardState();
       if (control === find("finish-setup") || control === find("assistant-prompt")) updateReadiness();
       find("next").disabled = !visibleRows().some(({job}) => ["Queued", "Needs review"].includes(job.status) && job.url);
       if (jobs.length === 0) find("export").disabled = true;
@@ -526,6 +527,7 @@ function showSection() {
 window.addEventListener("hashchange", () => {
   find("message").hidden = true;
   showSection();
+  if (location.hash==="#sources") showSource("overview");
   window.scrollTo(0, 0);
 });
 
@@ -539,10 +541,9 @@ function renderSetup(setup) {
   find("setup-panel").hidden = setupComplete;
   find("manage-connections").hidden = !setupComplete;
   const review = find("search-review");
-  const preferencesTarget = setupComplete ? find("sync-heading").parentElement : find("setup-preferences");
+  const preferencesTarget = find(setupComplete ? "saved-preferences" : "setup-preferences");
   if (review.parentElement !== preferencesTarget) {
-    if (setupComplete) preferencesTarget.insertBefore(review, find("browser-panel"));
-    else preferencesTarget.append(review);
+    preferencesTarget.append(review);
     review.open = false;
   }
   find("preferences-heading").textContent = setupComplete ? "Job-search preferences" : "Customize your search (optional)";
@@ -645,11 +646,13 @@ find("confirm-update").addEventListener("click", run(async () => {
 function openSearchReview() {
   if (location.hash !== "#sources") history.pushState(null, "", "#sources");
   showSection();
+  showSource("settings");
   find("search-review").open = true;
   find("search-preferences").elements.role.focus();
 }
-find("edit-search").addEventListener("click", openSearchReview);
+
 find("manage-bridge").addEventListener("click", () => {
+  showSource("connections");
   find("manage-connections").open = true;
   const bridge = find("desktop-source");
   bridge.hidden = false;
@@ -931,6 +934,8 @@ find("boards").addEventListener("submit",run(async()=>{
 }));
 
 function renderBoardState() {
+  const scan=find("scan-sources");
+  scan.disabled = !boardSearchEnabled || Boolean(latestSync.paused) || scan.getAttribute("aria-busy")==="true";
   find("board-state").textContent = boardSearchEnabled
     ? (latestSync.paused ? "Globally paused" : "Enabled")
     : find("board-toggle").hidden ? "Needs résumé" : "Paused";
@@ -944,7 +949,7 @@ function setDiscovery(discovery) {
   find("board-status").textContent = discovery?.status || "Upload a readable PDF under Autofill profile.";
   find("board-toggle").hidden = !discovery?.terms?.length;
   renderBoardState();
-  find("board-toggle").textContent = discovery?.enabled ? "Pause board search" : "Resume board search";
+  find("board-toggle").textContent = discovery?.enabled ? "Pause local search" : "Resume local search";
   find("discovery-status").textContent = discovery?.status ?? "";
   find("toggle-discovery").hidden = !discovery?.terms?.length;
   find("toggle-discovery").textContent = discovery?.enabled ? "Pause résumé search" : "Resume job search";
@@ -1168,7 +1173,7 @@ try {
   renderSetup(setup);
   setEmployers(approvedEmployers);
   await refreshCopies();
-  await bindDiscovery({element,listingLink,run,show});
+  await bindDiscovery({element,listingLink,run,show,renderBoardState});
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.searchRevision || changes.sourceRevisions || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();
@@ -1193,7 +1198,7 @@ try {
 
 // The clock also advances when alarms stop or the computer sleeps.
 function refreshHealth() {
-  if (!document.hidden && !find("browser-panel").parentElement.hidden) renderHealth(latestSync);
+  if (!document.hidden && !find("source-overview").hidden && !find("source-overview").closest("[data-view]").hidden) renderHealth(latestSync);
 }
 window.addEventListener("focus", refreshHealth);
 window.addEventListener("hashchange", refreshHealth);

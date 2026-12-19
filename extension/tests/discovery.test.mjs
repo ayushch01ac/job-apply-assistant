@@ -70,7 +70,10 @@ test("expanded catalogue bounds parallelism and counts every outcome once",async
       absolute_url:"https://example.org/jobs/"+(active?i:"outside"),id:i+1
     }))})};
   };
-  const result=await findResumeJobs(["backend"],fetcher,[],{locations:"Example City"});
+  const progress=[];
+  const result=await findResumeJobs(["backend"],fetcher,[],{locations:"Example City"},undefined,[],undefined,
+    (done,total)=>progress.push([done,total]));
+  assert.deepEqual(progress,Array.from({length:12},(_,i)=>[(i+1)*10,120]));
   assert.equal(peak,6);
   assert.equal(detailed,1);
   assert.equal(result.jobs.length,20);

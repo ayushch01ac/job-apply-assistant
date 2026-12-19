@@ -184,10 +184,24 @@ try {
       <div class="job-card-container__metadata-item">Sample City</div>
     </article>`);
   await page.click('a[href="#sources"]');
-  await page.click("#portal-settings summary");
+  await page.waitForSelector("#source-overview");
+  assert.equal(await page.locator("[data-source-panel]:visible").count(),1);
+  await page.evaluate(()=>chrome.storage.session.set({scanProgress:{started:Date.now(),done:10,total:20}}));
+  await page.waitForSelector('#scan-sources[aria-busy="true"]:disabled');
+  assert.match(await page.textContent("#scan-feedback"),/10 of 20/);
+  await page.evaluate(()=>chrome.storage.session.remove("scanProgress"));
+  await page.waitForSelector('#scan-feedback',{state:"hidden"});
+  await page.click('[data-source="connections"]');
+  await page.waitForSelector("#manage-connections");
+  assert.equal(await page.isVisible("#scan-sources"),false);
+  await page.click('[data-source="overview"]');
+  await page.click("#choose-sites");
+  await page.waitForSelector("#portal-settings[open]");
   await page.check('#portal-list input[value="www.linkedin.com"]');
   await page.click("#portals button");
   await page.waitForFunction(()=>document.querySelector("#portal-state").textContent.includes("1 selected"));
+  await page.waitForSelector("#source-overview");
+  assert.equal(await page.getAttribute("#scan-sites a","href"),"https://www.linkedin.com/jobs/search/");
   await page.evaluate(async()=>{
     const {readPortals}=await import("./portals.mjs");
     const {findResumeJobs}=await import("./resume-discovery.mjs");
@@ -197,6 +211,14 @@ try {
     await chrome.storage.local.set({reviewLeads:review.map(row=>({...row,at:report.at})),
       searchReports:[{...report,added:0,duplicatesAtImport:0}]});
   });
+  await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="1");
+  await page.waitForFunction(()=>document.querySelector("#scan-sites").textContent.includes("1 for review"));
+  await page.click('#last-scan button:first-child');
+  await page.waitForSelector("#source-reports");
+  await page.selectOption("#report-filter","portal");
+  assert.equal(await page.locator("#report-sources p").count(),1);
+  assert.match(await page.textContent("#report-sources"),/LinkedIn/);
+  await page.click('[data-source="review"]');
   await page.waitForSelector('#review-leads a[href="https://www.linkedin.com/jobs/view/12345/"]');
   assert.match(await page.textContent("#report-summary"),/1 listings? checked/);
   await page.click('#review-leads button:text-is("Track for manual review")');

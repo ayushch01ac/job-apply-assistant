@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Job Apply Assistant",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Queue employer applications, fill saved answers, and track each application attempt locally.",
   "permissions": [
     "activeTab",

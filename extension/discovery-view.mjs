@@ -1,4 +1,4 @@
-import {portals} from "./portals.mjs";
+import {portals,selectedPortals} from "./portals.mjs";
 import {request} from "./bridge.mjs";
 
 const labels={matched:"Board matches",review:"Review only",duplicate:"Duplicate",invalid:"Invalid",
@@ -7,8 +7,103 @@ const labels={matched:"Board matches",review:"Review only",duplicate:"Duplicate"
 const date=at=>new Date(at).toLocaleString();
 const find=id=>document.getElementById(id);
 
-export async function bindDiscovery({element,listingLink,run,show}) {
+export function showSource(name) {
+  for (const panel of document.querySelectorAll("[data-source-panel]")) panel.hidden=panel.dataset.sourcePanel!==name;
+  for (const button of find("source-nav").querySelectorAll("button"))
+    button.setAttribute("aria-pressed",String(button.dataset.source===name));
+}
+
+export function portalStatus(site,report) {
+  const source=report?.sources.find(s=>s.portal && s.name===site.name);
+  if (!source) return "Waiting for a scan";
+  if (source.error) return source.error;
+  return [source.total.toLocaleString()+" checked",(source.counts.review||0)+" for review",source.warning].filter(Boolean).join(" · ");
+}
+
+export async function bindDiscovery({element,listingLink,run,show,renderBoardState}) {
   const {portalHosts=[],reviewLeads=[],searchReports=[]}=await chrome.storage.local.get(["portalHosts","reviewLeads","searchReports"]);
+  let latest, savedHosts=portalHosts;
+  for (const button of find("source-nav").querySelectorAll("button")) {
+    button.setAttribute("aria-controls","source-"+button.dataset.source);
+    button.onclick=()=>{
+      showSource(button.dataset.source);
+      if (button.dataset.source==="settings") find("search-review").open=true;
+    };
+  }
+  find("choose-sites").onclick=()=>{
+    showSource("settings");
+    find("search-review").open=false;
+    find("portal-settings").open=true;
+    find("portal-settings").querySelector("summary").focus();
+  };
+  function overview() {
+    const metrics=find("last-scan");
+    metrics.replaceChildren();
+    if (latest) {
+      const unavailable=latest.sources.length===latest.failed;
+      for (const [label,value,target] of [
+        ["Listings checked",latest.total,"reports"],
+        ["Added to tracker",latest.added,"applications"],
+        ["For review",latest.counts.review||0,"review"],
+        ["Unavailable",latest.failed,"issue"]
+      ]) {
+        const button=element("button");
+        button.append(element("strong",unavailable && target!=="issue" ? "—" : value.toLocaleString()),label);
+        button.onclick=()=>{
+          if (target==="applications") { location.hash="#applications"; return; }
+          if (target==="review") { showSource("review"); return; }
+          find("report-filter").value=target==="issue" ? "issue" : "all";
+          find("report-run").selectedIndex=0;
+          find("report-run").onchange();
+          showSource("reports");
+          find("report-sources").parentElement.open=true;
+          find("report-sources").scrollTop=0;
+        };
+        metrics.append(button);
+      }
+    }
+    const box=find("scan-sites");
+    box.replaceChildren();
+    if (!savedHosts.length) box.textContent="No sites selected. Employer boards can still run.";
+    for (const site of selectedPortals(savedHosts)) {
+      const row=element("div","","portal-result");
+      const link=element("a","Open jobs");
+      link.href="https://"+site.host+site.start;
+      link.target="_blank";
+      link.rel="noopener noreferrer";
+      link.setAttribute("aria-label","Open jobs on "+site.name);
+      const source=latest?.sources.find(s=>s.portal && s.name===site.name);
+      const message=element("span",portalStatus(site,latest),source?.error?"portal-issue":"muted");
+      row.append(element("strong",site.name),message,link);
+      box.append(row);
+    }
+  }
+  const scan=find("scan-sources"), feedback=find("scan-feedback"), progress=find("scan-progress");
+  let timeout;
+  function showProgress(state) {
+    clearTimeout(timeout);
+    const expired=state && state.started+180000<=Date.now();
+    const busy=Boolean(state && !expired);
+    scan.setAttribute("aria-busy",String(busy));
+    renderBoardState();
+    scan.textContent=busy ? "Searching…" : "Search local sources now";
+    progress.hidden=!busy;
+    feedback.hidden=!state;
+    if (!state) return;
+    if (expired) {
+      feedback.textContent="The last scan did not finish. Try again.";
+      return;
+    }
+    timeout=setTimeout(()=>showProgress(state),state.started+180000-Date.now()+50);
+    if (state.total) {
+      progress.max=state.total;
+      progress.value=state.done;
+      feedback.textContent="Checked "+state.done+" of "+state.total+" employer boards. Previous results remain below.";
+    } else {
+      progress.removeAttribute("value");
+      feedback.textContent="Checking open job tabs and employer boards…";
+    }
+  }
   const checks=portals.map(site=>{
     const label=element("label");
     const check=element("input");
@@ -20,6 +115,7 @@ export async function bindDiscovery({element,listingLink,run,show}) {
     return check;
   });
   function connections(hosts) {
+    savedHosts=hosts;
     find("portal-state").textContent=hosts.length ? "· "+hosts.length+" selected" : "· Off";
     for (const input of checks) input.checked=hosts.includes(input.value);
   }
@@ -28,11 +124,14 @@ export async function bindDiscovery({element,listingLink,run,show}) {
     const origins=hosts.map(host=>"https://"+host+"/*");
     if (origins.length && !await chrome.permissions.request({origins})) throw Error("Site selection unchanged. Allow access to read search tabs.");
     await request("savePortals",{hosts});
-    show("Selection saved. Use Search local sources now to check your open tabs.");
+    showSource("overview");
+    show("Site selection saved. Open job results for each site, then search local sources.");
   });
   find("scan-sources").onclick=run(async()=>{
-    await request("scanSources");
-    show("Local search requested. The report updates when the search finishes.");
+    find("message").hidden=true;
+    if (scan.getAttribute("aria-busy")==="true") return;
+    const result=await request("scanSources");
+    if (!result?.completed) show("Scan stopped after a pause or settings change. Previous results are unchanged.");
   });
   function leads(rows) {
     const active=rows.filter(row=>row.at>Date.now()-7*86400000);
@@ -56,43 +155,69 @@ export async function bindDiscovery({element,listingLink,run,show}) {
   }
   const select=find("report-run");
   function reports(history) {
+    latest=history[0];
+    overview();
     select.replaceChildren(...history.map((r,i)=>new Option(date(r.at),String(i))));
     select.disabled=!history.length;
     function display() {
       const report=history[Number(select.value)];
       find("report-summary").textContent=!report ? "Waiting for the first local search." :
         report.failed===report.sources.length ? "All sources unavailable. Check access and retry." :
-        report.total+(report.total===1 ? " listing" : " listings")+" checked · "+report.added+" new in tracker · "+report.duplicatesAtImport+" duplicates at import · "+report.failed+" sources unavailable";
-      const dates=report?.dates ?? {};
-      find("report-dates").textContent=Object.keys(dates).sort().reverse()
-        .map(date=>date+" · "+dates[date]).join("  |  ") || "No posting dates available.";
+        report.total.toLocaleString()+(report.total===1 ? " listing" : " listings")+" checked · "+report.added+" new in tracker · "+report.duplicatesAtImport+" duplicates at import · "+report.failed+" sources unavailable";
+      const {older,undated,...dates}=report?.dates ?? {};
+      const breakdown=find("report-dates");
+      breakdown.replaceChildren();
+      const entries=Object.entries(dates).sort(([a],[b])=>b.localeCompare(a));
+      if (older) entries.push(["Older than 14 days",older]);
+      if (undated) entries.push(["Date unavailable",undated]);
+      if (!entries.length) breakdown.textContent="No posting dates available.";
+      for (const [day,n] of entries) {
+        const row=element("div");
+        row.append(day,element("strong",n.toLocaleString()));
+        breakdown.append(row);
+      }
       find("report-totals").replaceChildren();
       find("report-sources").replaceChildren();
       if (!report) return;
-      if (report.failed!==report.sources.length) for (const [key,label] of Object.entries(labels)) {
+      if (report.failed!==report.sources.length) for (const [key,label] of Object.entries(labels)
+        .sort(([a],[b])=>(report.counts[b]||0)-(report.counts[a]||0))) {
+        if (!report.counts[key]) continue;
         const card=element("div");
-        card.append(element("strong",String(report.counts[key]||0)),label);
+        card.append(element("strong",report.counts[key].toLocaleString()),label);
         find("report-totals").append(card);
       }
-      const sources=[...report.sources].sort((a,b)=>Number(!!b.portal)-Number(!!a.portal) ||
+      const filter=find("report-filter").value;
+      const sources=report.sources.filter(s=>filter==="all" || (filter==="portal" && s.portal) ||
+        (filter==="issue" && (s.error || s.warning)) || (filter==="match" && (s.counts.matched || s.counts.review))).sort((a,b)=>Number(!!b.portal)-Number(!!a.portal) ||
         (b.counts.matched||0)-(a.counts.matched||0) || a.name.localeCompare(b.name));
+      if (!sources.length) find("report-sources").textContent="No sources in this category.";
       for (const source of sources) {
         const line=element("p");
         const detail=source.error || [source.total+" checked",...Object.entries(source.counts).map(([key,n])=>labels[key]+" "+n),source.warning].filter(Boolean).join(" · ");
-        line.append(element("strong",source.name)," · ",detail);
+        line.append(element("strong",source.name),element("span",detail));
         find("report-sources").append(line);
       }
     }
-    select.onchange=display;
+    find("report-filter").onchange=select.onchange=display;
     display();
   }
   connections(portalHosts);
   leads(reviewLeads);
   reports(searchReports);
+  let progressUpdated=false;
   chrome.storage.onChanged.addListener((changes,area)=>{
+    if (area==="session" && changes.scanProgress) {
+      progressUpdated=true;
+      showProgress(changes.scanProgress.newValue);
+    }
     if (area!=="local") return;
-    if (changes.portalHosts) connections(changes.portalHosts.newValue??[]);
+    if (changes.portalHosts) {
+      connections(changes.portalHosts.newValue??[]);
+      if (!changes.searchReports) overview();
+    }
     if (changes.reviewLeads) leads(changes.reviewLeads.newValue??[]);
     if (changes.searchReports) reports(changes.searchReports.newValue??[]);
   });
+  const {scanProgress}=await chrome.storage.session.get("scanProgress");
+  if (!progressUpdated) showProgress(scanProgress);
 }

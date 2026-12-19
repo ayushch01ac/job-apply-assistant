@@ -61,7 +61,7 @@ function primaryReason(reasons) {
 
 // Process each response before taking another board, so only a few full
 // descriptions are in memory at a time. Keep the counts even on partial runs.
-export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal) {
+export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal, progress) {
   const prefs = {...normalizeSearchPreferences(values),blocked:values.blocked};
   const preferred = new Set(resumeTerms([prefs.role, prefs.skills].join(" ")));
   const keywords = new Set(terms);
@@ -144,6 +144,7 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
     }
   }
   const pending=boards.values();
+  let completed=0;
   async function scan() {
     for (const board of pending) {
       const source={name:board.company,counts:{},total:0};
@@ -152,7 +153,9 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
       try {
         const rows=await boardRows(board,fetcher,signal,mayMatch);
         collect(source,rows);
-      } catch { source.error="Board unavailable"; }
+      } catch { source.error=signal?.aborted ? "Time limit" : "Board unavailable"; }
+      completed++;
+      if (completed===boards.length || completed%10===0) await progress?.(completed,boards.length);
     }
   }
   await Promise.all(Array.from({length:Math.min(6,boards.length)},scan));

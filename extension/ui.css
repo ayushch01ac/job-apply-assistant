@@ -370,3 +370,37 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
 #report-sources p, #review-leads article { border-bottom:1px solid #dce5e1; padding:10px 0; margin:0; }
 #review-leads button { padding:6px 12px; margin:4px 6px 0 0; }
 #portal-list input { width:auto; }
+
+/* Job sources */
+#source-nav { display:flex; gap:4px; flex-wrap:wrap; padding:5px; margin:16px 0 22px; border-radius:10px; background:#f2f5f1; }
+#source-nav button { background:transparent; color:var(--muted); font-size:14px; padding:7px 12px; flex:1 0 auto; }
+#source-nav button:hover { color:var(--green); background:var(--mint); }
+#source-nav button[aria-pressed=true] { background:white; color:var(--green); box-shadow:0 1px 4px #16292020; }
+#review-count { display:inline-block; padding:0 6px; border-radius:10px; margin-left:4px; color:var(--green); background:var(--mint); font-size:12px; }
+[data-source-panel] > .source-panel:first-child, #saved-preferences > details { margin:0; padding:0; border:0; }
+.source-heading { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; }
+.source-heading h4 { margin:0; font-size:15px; }
+#board-status, #sync-status { color:var(--muted); }
+#scan-progress { width:100%; height:7px; accent-color:var(--green); }
+#scan-sources[aria-busy=true] { opacity:.7; cursor:progress; }
+#last-scan { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:10px; margin:12px 0 20px; }
+#last-scan button { background:#f5f8f4; color:var(--muted); text-align:left; padding:12px 14px; font-size:13px; font-weight:500; }
+#last-scan button:hover { background:var(--mint); border-color:var(--border); }
+#last-scan strong { display:block; color:var(--green); font-size:24px; font-variant-numeric:tabular-nums; }
+#scan-sites { font-size:14px; margin:5px 0 0; }
+.portal-result { display:grid; gap:12px; align-items:baseline; grid-template-columns:minmax(85px,1fr) 4fr auto; border-top:1px solid var(--border); padding:9px 0; }
+.portal-result a { color:var(--green); font-weight:600; }
+.portal-issue { color:#87521d; }
+.source-filter { display:block; margin:10px 0; }
+#report-dates { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr)); gap:4px 20px; }
+#report-dates > div { display:flex; justify-content:space-between; gap:8px; padding:5px 0; border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums; font-size:14px; }
+#report-sources p { display:grid; grid-template-columns:minmax(100px,1fr) 3fr; gap:10px; }
+#report-sources { scrollbar-gutter:stable; }
+#source-settings > a { display:inline-block; margin-top:14px; }
+#review-leads a { display:block; font-weight:650; }
+@media (max-width:680px) {
+  #last-scan { grid-template-columns:1fr 1fr; }
+  .portal-result { grid-template-columns:1fr auto; gap:3px; }
+  .portal-result span { grid-column:1/-1; grid-row:2; }
+  #report-sources p { grid-template-columns:1fr; gap:2px; }
+}
