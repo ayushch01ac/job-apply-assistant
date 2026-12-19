@@ -101,3 +101,15 @@ test("browser status separates a late sync, stale results, missing reports and p
   assert.match(modelGuide("chatgpt-web"), /if offered/);
   assert.equal(modelGuide("chatgpt"), modelGuide("chatgpt-web"));
 });
+
+test("ChatGPT setup requests one task with the selected times and leaves updates alone", () => {
+  const prompt = (slot, update=false) => webSearchPrompt("criteria", "Asia/Kolkata", update, true, slot);
+  assert.match(prompt("both"), /12:30 PM and 6 PM in Asia\/Kolkata/);
+  assert.match(prompt("both"), /Do not split/);
+  assert.match(prompt("both"), /eligible ChatGPT model/);
+  assert.match(prompt("midday"), /12:30 PM in Asia\/Kolkata/);
+  assert.doesNotMatch(prompt("midday"), /6 PM/);
+  assert.match(prompt("evening"), /6 PM in Asia\/Kolkata/);
+  assert.doesNotMatch(prompt("evening"), /12:30 PM/);
+  assert.equal(prompt("evening", true), prompt("both", true));
+});

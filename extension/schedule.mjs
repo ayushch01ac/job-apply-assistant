@@ -36,5 +36,5 @@ export function sourceHealth(sync, source, now = Date.now()) {
 export function modelGuide(provider) {
   return provider === "claude-web"
     ? "Claude controls the task model. To choose one, use Scheduled → New task → Set up manually → Model, or check your existing task."
-    : "ChatGPT controls the task model. Check your task in Scheduled and choose a model there if offered. Available models depend on your plan and task.";
+    : "ChatGPT controls the task model. Keep the default or select an eligible model in Scheduled if offered. The extension cannot detect your plan or switch models.";
 }

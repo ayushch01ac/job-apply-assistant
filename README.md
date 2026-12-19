@@ -36,6 +36,8 @@ No new AI service is required. Local matching, reminders, form handling, analyti
 
 **ChatGPT conversation** (default) — Paste the prompt into a dedicated [ChatGPT chat](https://chatgpt.com/) and approve the schedule, or use **Scheduled → New task**. Copy the full `chatgpt.com/c/…` address of the results chat.
 
+**ChatGPT Go** supports [scheduled tasks](https://help.openai.com/en/articles/10291617-scheduled-tasks-in-chatgpt) with up to three active tasks. Sign in to ChatGPT in the same browser profile and use the conversation option. Keep the default task model or choose an eligible one if offered. The extension cannot select it. If all slots are occupied, reuse your search or pause an unused task. If ChatGPT cannot schedule both times together, select one daily time and copy the prompt again. This only changes the setup prompt. Local employer-board times stay the same.
+
 <details>
 <summary><strong>Using Claude instead?</strong></summary>
 
@@ -54,7 +56,7 @@ Choose **ChatGPT · scheduled Library feed** if your task can keep updating the 
 
 ### 3. Connect results and finish
 
-1. In **Scheduled**, verify the next run. The prompt requests **12:30 PM and 6 PM daily** in the displayed time zone. Create one task per time if needed.
+1. In **Scheduled**, verify the next run. Check the requested times and time zone (default **12:30 PM and 6 PM daily**). Keep the results in one conversation because the tracker follows one chat at a time.
 2. Return to the tracker. **Import only** is on by default for new installs. Leave it checked to review jobs before tabs open.
 3. Paste the results URL → **Connect conversation**. Keep that tab open in the same browser profile. For Library, use the link or file ID → **Connect scheduled feed**.
 4. Grant site access, check **I checked Scheduled…** and click **Finish setup**.

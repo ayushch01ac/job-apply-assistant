@@ -12,9 +12,15 @@ export function conversationUrl(value) {
   return url;
 }
 
-export function webSearchPrompt(criteria, timezone, update = false, recurring = false) {
+export function chatgptTask(timezone, slot = "both") {
+  const times = slot === "midday" ? "12:30 PM" : slot === "evening" ? "6 PM" : "12:30 PM and 6 PM";
+  return `Create or update one recurring job search. Reuse my existing job-search task to avoid duplicate runs. Schedule it daily at ${times} in ${timezone}. Use a time-based task with an eligible ChatGPT model and live web search. If scheduling, web search or the requested timing is unavailable, explain the limitation before creating or changing anything. Do not split the schedule into separate tasks or modify unrelated tasks. Confirm the next runs, timezone and results location.`;
+}
+
+export function webSearchPrompt(criteria, timezone, update = false, recurring = false, chatgptSlot) {
   const task = !timezone ? "Run this job search now using the résumé or skills summary in this conversation."
     : update ? "Use the updated résumé and preferences for future searches in this conversation. Update the existing schedule if you created one."
+      : recurring && chatgptSlot ? chatgptTask(timezone, chatgptSlot) + " Save the matching criteria in the task. Run an initial search now and post each shortlist in this conversation when possible."
       : recurring ? `Create or update a recurring job search. Reuse any existing job-search task and avoid duplicate runs. Run now and repeat it daily at 12:30 PM and 6 PM in ${timezone}. If necessary create one daily task per time. Save the matching criteria in the task. Return the shortlist in this conversation when possible. Confirm the next runs, timezone and results location. If scheduling is unavailable, say so explicitly. A one-time search is insufficient.`
       : `Run this job search now. If your account supports scheduled searches, repeat it daily at 12:30 PM and 6 PM in ${timezone}. Post each shortlist in this conversation when possible. Confirm whether you scheduled it and where future results will appear. Otherwise run it again when I ask.`;
   return [task, criteria,

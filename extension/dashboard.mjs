@@ -8,7 +8,7 @@ import {bindPause} from "./pause.mjs";
 import {readResumeText} from "./resume-text.mjs";
 import {resumeTerms} from "./resume-discovery.mjs";
 import {metadataPrompt, normalizeSearchPreferences, searchCriteria, searchPrompt} from "./search.mjs";
-import {conversationUrl, webSearchPrompt} from "./web-chat.mjs";
+import {chatgptTask, conversationUrl, webSearchPrompt} from "./web-chat.mjs";
 import {maxBackupSize} from "./backup.mjs";
 import {request} from "./bridge.mjs";
 import {canScheduleJob, syncBlock, queuedAutofillOrigin, statuses, webUrl} from "./model.mjs";
@@ -492,8 +492,10 @@ function setupView(provider) {
   find("model-guide").hidden = !recurring;
   find("model-guide").textContent = recurring ? modelGuide(provider) : "";
   find("schedule-help").hidden = !recurring;
-  find("schedule-help").textContent = "Daily at 12:30 PM and 6 PM (" + Intl.DateTimeFormat().resolvedOptions().timeZone +
-    "). The prompt includes résumé text. Review before sending. If you already have an active task, reuse it. If needed, schedule one daily task per time.";
+  find("chatgpt-options").hidden = !recurring || claude;
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  find("schedule-help").textContent = (claude ? "Daily at 12:30 PM and 6 PM in " : "Time zone: ") + zone +
+    ". Review the résumé text before sending. Reuse your existing search. The tracker follows one results conversation at a time.";
   find("open-chatgpt").hidden = !["web", "chatgpt", "chatgpt-web"].includes(provider);
   find("open-claude").hidden = !claude && provider !== "web";
   find("open-claude").href = claude ? "https://claude.ai/scheduled-task" : "https://claude.ai/new";
@@ -508,6 +510,7 @@ function setupView(provider) {
 }
 
 let setupComplete = false;
+find("task-times").addEventListener("change", () => setupView(find("setup-provider").value));
 find("schedule-confirmed").addEventListener("change", updateReadiness);
 function showSection() {
   const sections = [...document.querySelectorAll("[data-view]")];
@@ -579,13 +582,14 @@ async function copySearch(update) {
   const criteria = provider==="chatgpt" ? searchCriteria(savedSearch).replace("up to twelve","up to six") : searchCriteria(savedSearch);
   let instructions;
   if (conversationSources.includes(provider)) {
-    instructions = webSearchPrompt(criteria, timezone, update, recurringSources.includes(provider));
+    instructions = webSearchPrompt(criteria, timezone, update, recurringSources.includes(provider),
+      provider === "chatgpt-web" ? find("task-times").value : undefined);
   } else {
     let task;
     if (update) {
       task = "Edit the existing job-search task. Use the reviewed preferences below. When new résumé text is supplied, replace superseded résumé references and skill summaries. Preserve schedule, feed, ledger and application history. Summarize what changed and confirm the edit.";
     } else if (provider === "chatgpt") {
-      task = "Set up a recurring job search for 12:30 PM and 6:00 PM daily in " + timezone + ". Reuse my existing task and private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the next runs and timezone. If scheduling or Library updates are unavailable, report the limitation explicitly.";
+      task = chatgptTask(timezone, find("task-times").value) + " Reuse my existing private feed if already configured. Infer target roles and skills from the résumé below and save those criteria in the task. Create or reuse a private Library JSON file, initialize it now, and give me its Library link to connect once. On each run update that same file with format job-apply-assistant/v1 and a batches array. Each batch has a unique id, ISO publishedAt timestamp, and up to six verified jobs with company, title, location, requisition and HTTPS url. For email invitations include applicationMethod=email. Keep the latest seven days and at most 40 batches. Keep personal information out of the feed. Confirm the next runs and timezone. If scheduling or Library updates are unavailable, report the limitation explicitly.";
     } else {
       task = "Use my signed-in assistant and the Job Apply Queue (queue_jobs) connector. If you support recurring local MCP tasks, set up the search once daily at each of 12:30 PM and 6:00 PM in " + timezone + ". Otherwise explain how to run it on demand.";
     }

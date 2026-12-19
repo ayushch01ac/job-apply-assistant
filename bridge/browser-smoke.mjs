@@ -39,9 +39,15 @@ try {
   await page.locator("#search-review > summary").click();
   await page.selectOption("#setup-provider","claude-web");
   await page.waitForSelector("#open-claude");
+  assert.equal(await page.isVisible("#task-times"), false);
   await page.waitForFunction(()=>!document.querySelector("#setup-provider").disabled);
   await page.selectOption("#setup-provider","chatgpt-web");
   await page.waitForSelector("#open-chatgpt");
+  await page.waitForSelector("#task-times");
+  assert.equal(await page.inputValue("#task-times"), "both");
+  await page.check("#schedule-confirmed");
+  await page.selectOption("#task-times", "evening");
+  assert.equal(await page.isChecked("#schedule-confirmed"), false);
   await page.waitForFunction(()=>!document.querySelector("#setup-provider").disabled);
   const chat=await context.newPage();
   const url="https://chatgpt.com/c/synthetic-fixture";

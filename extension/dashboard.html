@@ -322,6 +322,16 @@
               </select>
             </label>
             <p id="setup-guide"></p>
+            <div id="chatgpt-options" hidden>
+              <label>Daily times for the setup prompt
+                <select id="task-times">
+                  <option value="both">12:30 PM and 6 PM</option>
+                  <option value="midday">12:30 PM only</option>
+                  <option value="evening">6 PM only</option>
+                </select>
+              </label>
+              <p class="muted">ChatGPT Go allows up to three active tasks. If full, reuse your job search or pause an unused task in Scheduled. If ChatGPT cannot combine both times, choose one above and copy the prompt again. Changing this menu alone won’t edit a task.</p>
+            </div>
             <p class="muted" id="schedule-help"></p>
             <p class="muted" id="model-guide"></p>
             <button type="button" id="assistant-prompt" class="secondary">Copy setup prompt with résumé text</button>
