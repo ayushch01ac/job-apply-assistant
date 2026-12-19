@@ -297,3 +297,68 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
 #role-guide { margin-bottom: 14px; }
 #suggested-role { display: block; width: 100%; margin-top: 5px; }
 #java-answers .form-grid, #append-answer { margin-top: 10px; }
+
+/* Application list */
+.tracker-bar { position:sticky; top:0; z-index:3; background:white; border-radius:12px 12px 0 0; }
+.tracker-bar .tools { font-size:13px; }
+.tracker-bar input[type=checkbox] { accent-color:var(--green); }
+.tracker-bar .secondary, .tracker-bar select { min-height:36px; font-size:13px; }
+#density[aria-pressed=true] { background:var(--mint); }
+.dropdown { position:relative; margin:0; padding:0; border:0; }
+.dropdown > summary { padding:6px 10px; font-size:14px; border-radius:7px; list-style:none; }
+.dropdown > summary:hover, .dropdown[open] > summary, .dropdown:has([aria-pressed=true]) > summary { background:var(--mint); }
+.tracker-bar summary::after { content:" ▾"; }
+.panel { position:absolute; right:0; top:calc(100% + 4px); z-index:2; background:white; padding:8px;
+  display:grid; gap:4px; min-width:184px; border:1px solid var(--border); border-radius:10px;
+  box-shadow:0 8px 24px #1636291a; font-size:14px; }
+.panel label, .panel a { padding:6px; }
+.tracker .panel button { text-align:left; border:none; color:var(--green); background:white; min-height:32px; padding:6px 10px; text-decoration:none; }
+.tracker .panel button:hover, .tracker .panel button[aria-pressed=true] { background:var(--mint); }
+#bulk-actions { background:#f5f8f5; }
+#undo-toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:5;
+  padding:8px 12px 8px 18px; background:var(--green); color:white; border-radius:12px; width:max-content; max-width:95vw; }
+#undo { margin-left:12px; min-height:30px; padding:4px 12px; }
+.tracker .job-row { display:grid; grid-template-columns:auto minmax(0,1fr) 140px 132px 170px; gap:10px; scroll-margin-top:160px; }
+.tracker .job-row .row-actions { max-width:none; gap:3px; }
+.tracker .job-row .row-actions .panel { max-height:55vh; overflow:auto; }
+
+.job-row h3 a { text-decoration:none; color:var(--green); }
+.job-row h3 a:hover { text-decoration:underline; }
+.job-body { cursor:pointer; }
+.job-body details[open] { cursor:auto; }
+.job-body .extras details { margin:3px 0 0; }
+.job-row:has(.extras details[open]) { grid-template-columns:auto minmax(0,1fr) auto; align-items:start; }
+.job-row:has(.extras details[open]) .job-body { grid-row:1 / span 4; grid-column:2; }
+.job-row:has(.extras details[open]) :is(.job-time,.status-select,.row-actions) { grid-column:3; justify-self:end; }
+.job-time { font-size:12px; color:var(--muted); font-variant-numeric:tabular-nums; }
+.tracker .job-row .status-select { border:0; border-radius:20px; background:#edf1f0; padding:6px 8px; width:100%; font-size:12px; font-weight:650; color:#43534c; }
+.tracker :is([data-status="Applied"],[data-status="Accepted"],[data-status="Offer"]) .status-select { background:#e4f3e9; color:#176340; }
+.tracker [data-status="Needs review"] .status-select { background:#fff0d6; color:#85520b; }
+.tracker :is([data-status="Interview"],[data-status="Assessment"],[data-status="Recruiter contacted"]) .status-select { background:#e3efff; color:#24538e; }
+.tracker [data-status="Rejected"] .status-select { background:#fce8e3; color:#993525; }
+.job-hint { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#825112; }
+.job-row .row-actions > button.secondary, .view-listing { font-size:13px; padding:6px 8px; min-height:32px; }
+.view-listing { font-weight:650; text-decoration:none; }
+.view-listing:hover { text-decoration:underline; }
+.job-row .star,.job-menu > summary { padding:2px 6px; font-size:21px; line-height:1.3; min-height:30px; }
+.job-row .star[aria-pressed=true] { color:#a56707; }
+.compact .job-row { padding-block:6px; }
+.compact .job-body :is(h3,p) { display:inline; font-size:13px; margin-right:6px; }
+.compact .job-body .job-hint,.compact .extras details[open] p { display:block; }
+@media (max-width:1090px) {
+  .tracker .job-row { grid-template-columns:auto minmax(0,1fr) 150px; }
+  .tracker .job-row .job-body { grid-column:2; grid-row:1 / span 2; }
+  .tracker .job-row .row-actions { grid-column:3; }
+  .tracker .job-time { grid-column:2; grid-row:3; }
+}
+@media (max-width:620px) {
+  .tracker .job-row,.tracker .job-row:has(.extras details[open]) { grid-template-columns:auto minmax(0,1fr); gap:6px; padding:12px; }
+  .tracker .job-row .job-body { grid-row:1; }
+  .tracker .job-row:is(:has(.extras details[open]),[data-id]) :is(.job-time,.status-select,.row-actions) { grid-column:2; grid-row:auto; justify-self:start; }
+  .tracker .job-row .row-actions { justify-content:flex-start; }
+  .tracker .job-row .status-select { width:150px; }
+  .tracker-bar .tools { gap:5px; }
+  .tracker-bar .panel { right:auto; left:0; top:100%; }
+  .tracker-bar .dropdown { position:static; }
+  .tracker .job-row:has(.extras details[open]) .job-body { grid-row:1; }
+}

@@ -155,6 +155,9 @@ export function normalizeJob(input) {
     status: statuses.includes(input.status) ? input.status : "Queued",
     appliedDate: typeof input.appliedDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(input.appliedDate) ? input.appliedDate : "",
     milestones:Array.isArray(input.milestones)?input.milestones.filter(s=>statuses.includes(s)).slice(0,statuses.length):[],
+    ...Object.fromEntries(["appliedAt","statusAt","activityAt"].filter(key=>
+      Number.isSafeInteger(input[key]) && input[key]>0 && input[key]<253402214400000
+    ).map(key=>[key,input[key]])),
     rejectedAt:Number.isFinite(input.rejectedAt)?input.rejectedAt:0,
     notes: clean(input.notes,2000), bookmark:input.bookmark===true,
     remindAt:Number.isFinite(input.remindAt) && input.remindAt>0 && input.remindAt<253402214400000 ? input.remindAt : 0, reminded:input.reminded===true,

@@ -65,26 +65,51 @@
     </section>
 
     <section class="card tracker" aria-label="Application tracker">
-      <div id="filters" class="filters" aria-label="Filter applications">
-        <button type="button" class="filter" data-status="Queued" aria-pressed="true">Queue</button>
-        <button type="button" class="filter" data-status="Needs review" aria-pressed="false">Needs review</button>
-        <button type="button" class="filter" data-status="Applied" aria-pressed="false">Applied</button>
-        <button type="button" class="filter" data-status="Closed" aria-pressed="false">Closed</button>
-        <button type="button" class="filter" data-status="Skipped" aria-pressed="false">Skipped</button>
-        <button type="button" class="filter" data-status="All" aria-pressed="false">All</button>
+      <div class="tracker-bar">
+        <div id="filters" class="filters" aria-label="Filter applications">
+          <button type="button" data-status="Queued" aria-pressed="true">Queue</button>
+          <button type="button" data-status="Needs review">Needs review</button>
+          <button type="button" data-status="Applied">Applied</button>
+          <button type="button" data-status="All">All</button>
+          <details class="dropdown">
+            <summary id="other-label">More</summary>
+            <div class="panel">
+              <button type="button" data-status="Closed">Closed</button>
+              <button type="button" data-status="Skipped">Skipped</button>
+            </div>
+          </details>
+        </div>
+        <div class="tools">
+          <input id="select-page" type="checkbox" aria-label="Select page" title="Select page">
+          <input id="job-query" type="search" aria-label="Find a job" placeholder="Company, role, city or skill">
+          <details class="dropdown">
+            <summary id="filter-label">Filters</summary>
+            <div class="panel">
+              <select id="stage-filter" aria-label="Hiring stage"><option value="">Any hiring stage</option></select>
+              <label><input id="eligible" type="checkbox"> Within filters</label>
+              <label><input id="bookmarks" type="checkbox"> Saved only</label>
+            </div>
+          </details>
+          <select id="job-sort" aria-label="Sort">
+            <option value="added">Newest added</option>
+            <option value="attempt">Latest attempt</option>
+            <option value="applied">Latest applied</option>
+            <option value="status">Latest status change</option>
+            <option value="activity">Latest activity</option>
+            <option value="fit">Best fit</option>
+            <option value="new">Newest posted</option>
+            <option value="queue">Queue order</option>
+          </select>
+          <button id="density" class="secondary" aria-pressed="false">Compact</button>
+        </div>
+        <div class="tools" id="bulk-actions" hidden>
+          <strong id="selected-count"></strong>
+          <button id="shortlist" class="text-button">Save selected</button>
+          <button id="skip-many" class="text-button">Skip selected</button>
+          <button id="close-many" class="text-button">Archive selected</button>
+        </div>
       </div>
-      <div class="tools">
-        <input id="job-query" type="search" aria-label="Find a job" placeholder="Company, role, city or skill">
-        <select id="job-sort" aria-label="Sort"><option value="fit">Best fit</option><option value="new">Newest</option><option value="queue">Queue order</option></select>
-        <select id="stage-filter" aria-label="Hiring stage"><option value="">Hiring stage</option></select>
-        <label><input id="eligible" type="checkbox"> Within filters</label>
-        <label><input id="bookmarks" type="checkbox"> Saved only</label>
-      </div>
-      <div class="tools"><label><input id="select-page" type="checkbox"> Select page</label>
-        <button id="shortlist" class="text-button">Save selected</button>
-        <button id="skip-many" class="text-button">Skip selected</button>
-        <button id="close-many" class="text-button">Archive selected</button>
-      </div>
+      <div id="undo-toast" role="status" hidden><span id="undo-label"></span> <button id="undo" class="secondary">Undo</button></div>
       <div id="jobs"></div>
       <button id="more" type="button" class="text-button" hidden>Show more</button>
     </section>

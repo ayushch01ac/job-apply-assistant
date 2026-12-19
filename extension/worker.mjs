@@ -155,7 +155,7 @@ async function startRun(jobId, mode, stage, code, detail, changes = {}, batchId)
   await editJob(jobId, job => {
     const started = addRun(job, mode, {stage, state: "Running", code, detail}, undefined, batchId);
     runId = started.id;
-    return {...started.change, ...changes};
+    return {...started.change, ...changes, ...(changes.status && changes.status!==job.status ? {statusAt:Date.now()} : {})};
   });
   return runId;
 }
@@ -165,7 +165,7 @@ async function logRun(jobId, runId, stage, state, code, detail, fields, changes 
   await editJob(jobId, job => {
     if (!reviewable(job)) return null;
     const update = addEvent(job, runId, {stage, state, code, detail, fields});
-    return update && {...update, ...changes};
+    return update && {...update, ...changes, ...(changes.status && changes.status!==job.status ? {statusAt:Date.now()} : {})};
   });
 }
 
@@ -354,6 +354,19 @@ async function restoreTracker(file, passphrase) {
   return {...await publicState(), added, duplicates};
 }
 
+// Only the worker can issue an undo. Never roll back attempt events or later edits.
+let lastArchive;
+function rememberArchive(before, after) {
+  const rows=new Map();
+  after.forEach((job,i)=>{
+    if (job!==before[i] && ["Closed","Skipped"].includes(job.status) && job.status!==before[i].status)
+      rows.set(job.id,{previous:before[i],snapshot:JSON.stringify(job)});
+  });
+  if (!rows.size) return;
+  lastArchive={token:crypto.randomUUID(),until:Date.now()+15000,rows};
+  return lastArchive.token;
+}
+
 async function changeStatus(jobId, status, evidence = "Manually recorded in the tracker.") {
   if (!statuses.includes(status)) throw new Error("Unknown application status.");
   const jobs = await getJobs();
@@ -361,7 +374,9 @@ async function changeStatus(jobId, status, evidence = "Manually recorded in the 
   if (!job) throw new Error("The role was not found.");
   if (job.status === status) return publicState();
   const appliedDate = status === "Applied" ? job.appliedDate || todayLocal() : job.appliedDate;
-  let updated = {...job, status, appliedDate, evidence, milestones:[...new Set([...(job.milestones??[]),job.status,status])]};
+  const now=Date.now();
+  let updated = {...job, status, statusAt:now, appliedDate, evidence,
+    ...(status==="Applied" && !job.appliedDate ? {appliedAt:now} : {}), milestones:[...new Set([...(job.milestones??[]),job.status,status])]};
   if (status==="Rejected") updated.rejectedAt=Date.now();
   if (!reviewable(updated)) {
     for (const attempt of (job.runs ?? []).filter(canInterrupt)) {
@@ -371,8 +386,9 @@ async function changeStatus(jobId, status, evidence = "Manually recorded in the 
       if (change) updated = {...updated, ...change};
     }
   }
-  await saveJobs(jobs.map(item => item.id === jobId ? updated : item),jobs);
-  return publicState();
+  const after=jobs.map(item => item.id === jobId ? updated : item);
+  await saveJobs(after,jobs);
+  return {...await publicState(),undo:rememberArchive(jobs,after)};
 }
 
 async function contextFor(tabId) {
@@ -408,24 +424,40 @@ async function changeState(message) {
       await editJob(message.jobId,job=>{
         const remindAt=Number(message.remindAt)||0;
         if (remindAt<0 || remindAt>=253402214400000) throw Error("Choose a valid reminder date.");
-        return {notes:String(message.notes ?? "").slice(0,2000),remindAt,reminded:job.remindAt===remindAt && !!job.reminded};
+        return {activityAt:Date.now(),notes:String(message.notes ?? "").slice(0,2000),remindAt,reminded:job.remindAt===remindAt && !!job.reminded};
       });
       return {};
+    case "undoArchive": {
+      const entry=lastArchive;
+      if (!entry || entry.token!==message.token || Date.now()>entry.until) throw Error("Undo expired.");
+      lastArchive=undefined;
+      const jobs=await getJobs();
+      let changed=0;
+      const restored=jobs.map(job=>{
+        const row=entry.rows.get(job.id);
+        if (!row || row.snapshot!==JSON.stringify(job) || activeFlows.has(job.id)) return job;
+        changed++;
+        const {status,scheduled,evidence,milestones}=row.previous;
+        return {...job,status,scheduled,evidence,milestones,statusAt:Date.now()};
+      });
+      await saveJobs(restored,jobs);
+      return {changed};
+    }
     case "bulk": {
       if (!["save","Skipped","Closed"].includes(message.action) || !Array.isArray(message.ids)) throw Error("Check your selection.");
       const jobs=await getJobs();
       const ids=new Set(message.ids);
       const updated=jobs.map(job=>{
         if (!ids.has(job.id)) return job;
-        if (message.action==="save") return {...job,bookmark:true};
+        if (message.action==="save") return {...job,bookmark:true,activityAt:Date.now()};
         if (!reviewable(job) || activeFlows.has(job.id) || job.runs?.some(canInterrupt) || pendingAttempt(job)) return job;
-        return {...job,status:message.action,scheduled:false};
+        return {...job,status:message.action,statusAt:Date.now(),scheduled:false};
       });
       await saveJobs(updated,jobs);
-      return {changed:updated.filter((job,i)=>job!==jobs[i]).length};
+      return {undo:rememberArchive(jobs,updated),changed:updated.filter((job,i)=>job!==jobs[i]).length};
     }
     case "bookmark":
-      await editJob(message.jobId,()=>({bookmark:message.enabled===true}));
+      await editJob(message.jobId,()=>({activityAt:Date.now(),bookmark:message.enabled===true}));
       return {};
     case "copies":
       return (await copies()).map(({id,label,terms,resume})=>({id,label,terms,name:resume.name}));
@@ -673,7 +705,7 @@ async function changeState(message) {
       }
       await editJob(message.jobId, job => {
         if (job.url) throw new Error("This role already has a saved listing.");
-        return {url: url.href};
+        return {activityAt:Date.now(),url: url.href};
       });
       return {};
     }
@@ -688,7 +720,7 @@ async function changeState(message) {
         if (!canScheduleJob(job) || activeFlows.has(job.id) || job.url !== message.url) {
           throw new Error("This listing changed or has already been opened or attempted. Check the role and Activity.");
         }
-        return {scheduled: message.enabled === true};
+        return {activityAt:Date.now(),scheduled: message.enabled === true};
       });
       return {};
     }
@@ -707,7 +739,7 @@ async function changeState(message) {
         }
       }
       await openJob(job, true);
-      if (!job.launched) await editJob(job.id, () => ({launched: true}));
+      if (!job.launched) await editJob(job.id, () => ({launched: true,activityAt:Date.now()}));
       return {};
     }
     default:
@@ -1102,7 +1134,7 @@ async function recordEvidence(message, sender) {
     const method = methodOf(run);
     const detail = `${watch.platform} confirmed receipt. Submission method: ${method.toLowerCase()}.`;
     await logRun(job.id, watch.runId, "confirmation", "Confirmed", "employer_confirmed", detail, [],
-      {status: "Applied", appliedDate: todayLocal(), evidence: detail});
+      {status: "Applied", appliedDate: job.appliedDate || todayLocal(), ...(!job.appliedDate ? {appliedAt:Date.now()} : {}), evidence: detail});
     if (!watch.runId) await changeStatus(job.id, "Applied", detail);
     await chrome.storage.session.remove(tabKey(tabId));
   }

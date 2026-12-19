@@ -164,6 +164,7 @@ test("a queued role becomes applied only after matching evidence from the correc
     {tab: {id: 3}, frameId: 0, url: "https://test.keka.com/careers/success/411"});
   const applied = await get("411");
   assert.equal(applied.status, "Applied");
+  assert.ok(applied.appliedAt>0);
   assert.equal(lastEvent(applied.runs[0]).state, "Confirmed");
   assert.equal(methodOf(applied.runs[0]), "Automatic");
 
@@ -524,13 +525,25 @@ test("a queued role becomes applied only after matching evidence from the correc
   const batch=JSON.stringify([{company:"Synthetic",title:"Analyst",url:"https://example.org/notes"}]);
   const record=(await send({type:"importJobs",batch})).jobs.at(-1);
   const jobId=record.id;
+  const skip=await send({type:"bulk",action:"Skipped",ids:[jobId]});
+  assert.equal((await send({type:"undoArchive",token:skip.undo})).changed,1);
+  assert.equal((await send({type:"jobs"})).at(-1).status,"Queued");
+  const close=await send({type:"bulk",action:"Closed",ids:[jobId]});
+  await send({type:"jobStatus",jobId,status:"Queued"});
+  assert.equal((await send({type:"undoArchive",token:close.undo})).changed,0);
   await send({type:"details",jobId,notes:"Fixture meeting",remindAt:Date.now()+10000});
   await send({type:"bookmark",jobId,enabled:true});
   await send({type:"jobStatus",jobId,status:"Applied"});
-  const stamp=(await send({type:"jobs"})).at(-1).appliedDate;
+  const {appliedDate:stamp,appliedAt}= (await send({type:"jobs"})).at(-1);
+  assert.ok(appliedAt>0);
   for (const value of ["Interview","Offer","Accepted"]) await send({type:"jobStatus",jobId,status:value});
   const saved=(await send({type:"jobs"})).at(-1);
   assert.equal(saved.appliedDate,stamp);
+  assert.equal(saved.appliedAt,appliedAt);
+  const archive=await send({type:"jobStatus",jobId,status:"Closed"});
+  assert.ok(archive.undo);
+  assert.equal((await send({type:"undoArchive",token:archive.undo})).changed,1);
+  assert.equal((await send({type:"jobs"})).at(-1).status,"Accepted");
   assert.ok(saved.milestones.includes("Interview"));
   assert.equal(saved.bookmark,true);
   assert.equal(saved.notes,"Fixture meeting");

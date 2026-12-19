@@ -135,3 +135,30 @@ test("a disclosed range replaces inferred pay without leaving stale budget evide
   assert.equal(job.budgetUrl,undefined);
   assert.ok(assess(job,prefs).reasons.length);
 });
+
+test("application views use their own clocks and preserve stored queue order",()=>{
+  const early=Date.parse("2026-05-03T08:15:00"), late=early+3600000;
+  const first=normalizeJob({...sample,status:"Interview",appliedDate:"2026-05-03",appliedAt:late,discoveredAt:1});
+  const second=normalizeJob({...sample,status:"Applied",appliedDate:"2026-05-03",appliedAt:early,discoveredAt:2,activityAt:late+500});
+  const legacy=normalizeJob({...sample,status:"Applied",appliedDate:"2026-05-02",discoveredAt:3});
+  const jobs=[first,second,legacy];
+  const sorted=(filter,order,stage)=>visibleJobs(jobs,filter,"",order,false,prefs,[],stage).map(r=>r.job);
+  assert.deepEqual(sorted("Applied","applied"),[first,second,legacy]);
+  assert.deepEqual(sorted("Applied","applied","Interview"),[first]);
+  assert.deepEqual(sorted("All","activity"),[second,first,legacy]);
+  assert.deepEqual(sorted("All","queue"),[first,second,legacy]);
+  delete second.appliedAt;
+  second.runs=[{events:[{state:"Confirmed",at:new Date(late+1).toISOString()}]}];
+  assert.equal(sorted("Applied","applied")[0],second);
+  first.status=second.status="Queued";
+  assert.equal(sorted("Queued","added")[0],second);
+  first.status=second.status="Needs review";
+  first.runs=[{events:[{state:"Failed",at:new Date(late+2).toISOString()}]}];
+  assert.equal(sorted("Needs review","attempt")[0],first);
+  for (const status of ["Skipped","Closed"]) {
+    first.status=second.status=status;
+    first.statusAt=late;
+    second.statusAt=early;
+    assert.equal(sorted(status,"status")[0],first);
+  }
+});

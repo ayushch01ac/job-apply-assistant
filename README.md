@@ -84,13 +84,19 @@ The browser uses the active résumé and your own preferences. **Job sources →
 - **Use saved expected CTC and joining date** appears when both are in the saved profile. It changes only the search draft. The separate relocation minimum stays in place. Save, then update the existing hosted task if needed.
 - **Autofill profile → Screening answers → Add a screening question** offers examples and accepts your own exact label. Add the verified answer, review the list and save the profile. Interactive fills can use text and explicitly labelled numeric years of experience. Ambiguous requests need your review. Expand **Java and Spring Boot** for the original dedicated fields. They open automatically for relevant profiles.
 
+## Use the Applications tracker
+
+- **Queue** shows newly discovered jobs first. **Needs review** shows the latest attempts first. **Applied** sorts by application time and includes later hiring stages. Older records use the confirmation time or saved application date when available.
+- **All** shows the latest activity. Find **Closed** and **Skipped** under **More**. The tracker remembers your tab, each tab’s sort order and the **Compact** setting. Display sorting leaves automatic match ranking unchanged.
+- Click a title to visit the listing. **Open** or **Review** opens the tracked workflow. Use the status badge to change stage, the star to save a role and **⋮** for other actions. Select rows to reveal bulk actions. **Undo** is available for 12 seconds after skipping or archiving unchanged roles.
+
 ## Why is a job queued?
 
-In **Applications**, each queued role shows **No attempt recorded** or a clickable attempt count. Click the count to see exactly where the run stopped in **Activity**.
+In **Applications**, expand a queued role by clicking its fit score or details. The expanded row shows **No attempt recorded** or a clickable attempt count. Click the count to see exactly where the run stopped in **Activity**.
 
 | What you see | What to do |
 | --- | --- |
-| Outside automatic sync | Local résumé matches and ordinary pasted jobs wait for review. Choose **Automate on sync** for a role you want. **Keep in queue** cancels it before it opens. |
+| Outside automatic sync | Local résumé matches and ordinary pasted jobs wait for review. Choose **⋮ → Automate on sync** for a role you want. **Keep in queue** cancels it before it opens. |
 | Waiting for a successful sync | Use **Job sources → Sync now**. Each successful sync opens up to your configured limit of eligible roles in match order. Check **Needs review** and **Activity** afterwards. |
 | A source reported a sync error | Check the last sync message in **Job sources**. Reopen the connected conversation or reconnect the source, then use **Sync now**. |
 | Imports off, paused or Import only | Resume searches, enable imports or clear **Import only** in **Job sources** as appropriate. This affects all eligible jobs. |
@@ -100,8 +106,8 @@ In **Applications**, each queued role shows **No attempt recorded** or a clickab
 ## Find the best matches
 
 - **Job sources → Job-search preferences** supports preferred and excluded companies, current-employer exclusion, a cooldown after a recorded rejection, and location priorities. Enter experience as `3 years` or `2–4 years` and target pay as `20+ LPA`. A range uses its upper experience bound or lower salary target. A disclosed salary range must reach the target. Unlisted pay is optional. Relocation requires a qualifying range or a dated, linked estimate when unlisted pay is allowed. Verify the source yourself before relying on an estimate.
-- **Applications → Within filters** hides roles outside your criteria. Board discovery skips them, while imported roles stay available for review and cannot open automatically. Known closing dates block expired matches. Missing dates do not prove a listing is open.
-- **Details & follow-up** explains the score. The weights default to 35 for résumé skills, 20 for title, 15 each for experience and pay, 10 for location and 5 for freshness. Change them in preferences, keeping the total at 100. Scores use available data only. A 100 with limited data may reflect a title alone. Location tier and preferred employer take priority over score.
+- **Applications → Filters → Within filters** hides roles outside your criteria. Board discovery skips them, while imported roles stay available for review and cannot open automatically. Known closing dates block expired matches. Missing dates do not prove a listing is open.
+- Expand the fit score to see its breakdown. The weights default to 35 for résumé skills, 20 for title, 15 each for experience and pay, 10 for location and 5 for freshness. Change them in preferences, keeping the total at 100. Scores use available data only. A 100 with limited data may reflect a title alone. Location tier and preferred employer take priority over score.
 - **Job sources → Browser employer boards → Choose employer boards** accepts one line per employer. Use a provider, public board ID and label separated by spaces. The six original Greenhouse boards are the defaults. Add `lever`, `ashby` or `smartrecruiters` with the board ID from the employer’s careers page. Save and grant the selected API origins. Only public listings are read. The extension omits browser credentials and sends no résumé, skills or profile. SmartRecruiters reads the first 100 results. Inaccessible boards count as unavailable.
 - **Applications** supports search, sort, saved roles and bulk actions. Archive moves eligible roles to Closed. Bulk skip and archive leave completed, active and uncertain applications alone. Open next cycles through filtered queue and review results.
 - **Autofill profile → Saved résumé versions** lets you save up to four named copies in addition to the active PDF. Save your current version before replacing it. A job can suggest a better skill match. Switching is always your choice and changes the profile used for future approvals. The tracker shows the last attached filename when available.

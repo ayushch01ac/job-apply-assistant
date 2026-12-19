@@ -1,6 +1,6 @@
 import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
 import {localPreferences,skillSet} from "./matching.mjs";
-import {jobExtras,renderInsights,visibleJobs} from "./insights.mjs";
+import {jobExtras,renderInsights,visibleJobs,hiringStages,inApplied,appliedTime,latestEvent,trackerTime} from "./insights.mjs";
 import {limits} from "./queue.mjs";
 import {defaultBoards,boardsFrom} from "./boards.mjs";
 import {isProviderChat, modelGuide, sourceHealth, conversationSources, recurringSources, scheduledConversation} from "./schedule.mjs";
@@ -29,10 +29,12 @@ let pageSize=30;
 let employer="";
 let terms=[], copies=[], approvedSites=[], activePdf="";
 function visibleRows() {
-  return visibleJobs(jobs,filter,find("job-query").value,find("job-sort").value,find("bookmarks").checked,localPreferences(savedSearch,jobs,employer),terms)
+  return visibleJobs(jobs,filter,find("job-query").value,find("job-sort").value,find("bookmarks").checked,localPreferences(savedSearch,jobs,employer),terms,find("stage-filter").value)
     .filter(row=>!find("eligible").checked || !row.fit.reasons.length);
 }
-let filter = "Queued";
+const defaultSort={"Queued":"added","Needs review":"attempt",Applied:"applied",All:"activity",Closed:"status",Skipped:"status"};
+const savedTab=localStorage.getItem("applications.tab");
+let filter=Object.hasOwn(defaultSort,savedTab) ? savedTab : "Queued";
 let syncEnabled = false;
 let latestSync = {};
 let boardSearchEnabled = false;
@@ -156,62 +158,144 @@ function attemptInfo(job) {
   return line;
 }
 
-function jobRow({job,fit}) {
-  const row = element("article", "", "job-row");
-  row.dataset.id=job.id;
-  const body = element("div");
-  body.append(element("h3", job.title), element("p", [job.company, job.location, job.requisition, job.source === "board" && "Résumé match"].filter(Boolean).join(" · "), "muted"));
-  body.append(listingLink(job));
-  body.append(jobExtras(job,fit,{sync:latestSync,approved:approvedSites,resumeName:activePdf,copies,run,request,show}));
-  const info = attemptInfo(job);
-  if (info) body.append(info);
-  if (job.status !== "Queued" && job.applicationMethod === "manual") body.append(element("p", "Open the form and use the extension after signing in.", "muted"));
-  if (job.status !== "Queued" && job.applicationMethod === "email") body.append(element("p", "Apply by email · see the invitation for the recipient."));
-  if (job.appliedDate || job.evidence) {
-    const details = [job.appliedDate && `Applied ${job.appliedDate}`, job.evidence].filter(Boolean);
-    body.append(element("p", details.join(" · "), "evidence"));
-  }
-  const actions = element("div", "", "row-actions");
-  if (["Queued", "Needs review"].includes(job.status) && job.url) {
-    const open = element("button", job.applicationMethod === "email" ? "View invitation" : job.applicationMethod === "manual" ? "Apply manually" : "Open", "secondary");
-    open.type = "button";
-    open.addEventListener("click", run(() => openJob(job)));
-    actions.append(open);
-  }
-  const status = element("select", "", "status-select");
-  status.setAttribute("aria-label", `Status for ${job.title} at ${job.company}`);
-  for (const value of statuses) {
-    const option = element("option", value);
-    option.value = value;
-    status.append(option);
-  }
-  status.value = job.status;
-  status.addEventListener("change", run(async () => {
-    try {
-      const update = await request("jobStatus", {jobId: job.id, status: status.value});
-      setJobs(update.jobs);
-      show(`${job.company} marked ${status.value.toLowerCase()}.`);
-    } catch (error) {
-      status.value = job.status;
-      throw error;
-    }
-  }));
-  actions.append(status);
-  const select=element("input");
-  select.type="checkbox";
-  select.className="pick";
-  select.value=job.id;
-  select.setAttribute("aria-label","Select "+job.title+" at "+job.company);
-  const bookmark=element("button",job.bookmark?"Unsave":"Save","text-button");
-  bookmark.onclick=run(()=>request("bookmark",{jobId:job.id,enabled:!job.bookmark}));
-  actions.append(bookmark);
-  row.append(select,body, actions);
-  return row;
+const timeLabel = new Intl.DateTimeFormat("en-IN", {dateStyle:"medium",timeStyle:"short"});
+const clock = new Intl.DateTimeFormat("en-IN", {timeStyle:"short"});
+function dateLine(job) {
+  const applied=inApplied(job) && filter!=="All";
+  const stamp=applied ? appliedTime(job) : trackerTime(job,filter==="All" ? "activity" :
+    job.status==="Queued" ? "added" : job.status==="Needs review" ? "attempt" : "status");
+  if (applied && !stamp) return job.appliedDate ? "Applied "+job.appliedDate : "";
+  if (!stamp || !Number.isFinite(+new Date(stamp))) return "";
+  const label=applied ? "Applied" : filter==="All" ? "Updated" : job.status==="Needs review" && latestEvent(job) ?
+    "Attempt" : job.status==="Queued" || !job.statusAt ? "Added" : job.status;
+  const now=new Date(), yesterday=new Date(now);
+  yesterday.setDate(now.getDate()-1);
+  const date=new Date(stamp);
+  const minutes=Math.floor((now-stamp)/60000);
+  if (!applied && minutes>=0 && minutes<60) return label+(minutes ? " "+minutes+" min ago" : " just now");
+  const day=date.toDateString();
+  return label+" "+(day===now.toDateString() ? "today, "+clock.format(date) :
+    day===yesterday.toDateString() ? "yesterday, "+clock.format(date) : timeLabel.format(date));
 }
 
-const timeLabel = new Intl.DateTimeFormat("en-IN", {
-  dateStyle: "medium", timeStyle: "short"
-});
+let toastTimeout;
+function offerUndo(result,message) {
+  if (!result.undo) return show(message);
+  clearTimeout(toastTimeout);
+  const toast=find("undo-toast");
+  find("undo-label").textContent=message;
+  toast.hidden=false;
+  toastTimeout=setTimeout(()=>toast.hidden=true,12000);
+  const token=result.undo;
+  find("undo").onclick=run(async()=>{
+    toast.hidden=true;
+    const {changed}=await request("undoArchive",{token});
+    show(changed+" restored. Later changes were kept.");
+  });
+}
+
+function jobRow({job,fit}) {
+  const row=element("article","","job-row");
+  row.dataset.id=job.id;
+  row.dataset.status=job.status;
+  const select=element("input","","pick");
+  select.type="checkbox";
+  select.value=job.id;
+  select.setAttribute("aria-label","Select "+job.title+" at "+job.company);
+  const body=element("div","","job-body");
+  const heading=element("h3");
+  const link=listingLink(job);
+  const linked=link.tagName==="A";
+  if (linked) {
+    link.textContent=job.title;
+    link.title="Visit listing · "+link.hostname;
+    heading.append(link);
+  } else heading.textContent=job.title;
+  body.append(heading,element("p",[job.company,job.location,job.workMode].filter(Boolean).join(" · "),"muted"));
+  if (!linked) body.append(link);
+  const extras=jobExtras(job,fit,{sync:latestSync,approved:approvedSites,resumeName:activePdf,copies,run,request,show});
+  const details=extras.querySelector("details");
+  const info=attemptInfo(job);
+  const toggle=info?.querySelector(".queue-action");
+  if (info) details.append(info);
+  if (job.requisition) details.append(element("p","Requisition "+job.requisition));
+  if (job.evidence || job.appliedDate) details.append(element("p",[job.appliedDate,job.evidence].filter(Boolean).join(" · "),"evidence"));
+  const summary=details.querySelector("summary");
+  const explanation=summary.textContent;
+  summary.title=explanation;
+  summary.after(element("p",explanation,"muted"));
+  summary.textContent=inApplied(job) ? "Details & follow-up" :
+    (fit.score===null ? "Details" : fit.score+"/100 fit"+(fit.possible<50 ? " · Limited data" : ""));
+  const event=latestEvent(job);
+  const hint=job.status==="Needs review" ? (event?.state==="Awaiting confirmation" ? "Awaiting confirmation · Check before retrying" :
+    event?.detail || job.evidence || "Review required") : job.status==="Queued" ?
+    (job.runs?.length ? "Check previous attempt" : job.applicationMethod==="manual" ? "Manual only" :
+      job.applicationMethod==="email" ? "Email invitation" : job.scheduled ? automationBlock || (syncHasError ? "Sync error" : "On sync") : "") : "";
+  if (job.status==="Needs review" && event?.detail) details.append(element("p",event.detail,"evidence"));
+  if (hint) {
+    const line=element("p",hint,"job-hint");
+    line.title=hint;
+    body.append(line);
+  }
+  body.append(extras);
+  body.onclick=event=>{
+    if (!event.target.closest("a,details,button,input,select,textarea,label") && !window.getSelection().toString()) details.open=!details.open;
+  };
+  const date=element("span",dateLine(job),"job-time");
+  const actions=element("div","","row-actions");
+  const menu=element("details","","dropdown job-menu");
+  const more=element("summary","⋮");
+  more.setAttribute("aria-label","More actions for "+job.title+" at "+job.company);
+  const panel=element("div","","panel");
+  menu.append(more,panel);
+  const status=element("select","","status-select");
+  status.setAttribute("aria-label","Status for "+job.title+" at "+job.company);
+  for (const value of statuses) status.append(new Option(value,value));
+  status.value=job.status;
+  async function change(value) {
+    try {
+      const result=await request("jobStatus",{jobId:job.id,status:value});
+      setJobs(result.jobs);
+      offerUndo(result,job.company+" marked "+value.toLowerCase()+".");
+    } finally { status.value=job.status; }
+  }
+  status.onchange=run(()=>change(status.value));
+  function action(parent,title,handler) {
+    const button=element("button",title,"secondary");
+    button.onclick=run(async()=>{menu.open=false;await handler();});
+    parent.append(button);
+  }
+  const active=["Queued","Needs review"].includes(job.status);
+  if (active && linked) {
+    action(actions,job.applicationMethod==="email" ? "View invitation" : job.applicationMethod==="manual" ?
+      "Apply manually" : job.status==="Queued" ? "Open" : "Review",()=>openJob(job));
+    if (event?.state==="Failed" && !job.applicationMethod && !job.runs.some(run=>run.events.some(e=>
+      ["submission_started","automatic_clicked","manual_clicked","submission_result_unknown"].includes(e.code))))
+      action(panel,"Retry in browser",()=>openJob(job));
+  } else if (job.status==="Skipped") action(actions,"Requeue",()=>change("Queued"));
+  else if (linked) {
+    const view=listingLink(job);
+    view.className="view-listing";
+    view.textContent="View listing";
+    actions.append(view);
+  }
+  if (toggle) panel.append(toggle);
+  action(panel,"Notes & follow-up",()=>{details.open=true;details.querySelector("textarea").focus();});
+  if (active) {
+    action(panel,"Mark applied",()=>change("Applied"));
+    action(panel,"Skip",()=>change("Skipped"));
+    action(panel,"Archive",()=>change("Closed"));
+  } else if (job.status==="Closed") action(panel,"Requeue",()=>change("Queued"));
+  if (job.status==="Skipped" && linked) panel.append(listingLink(job));
+  const bookmark=element("button",job.bookmark?"★":"☆","text-button star");
+  bookmark.title=job.bookmark?"Unsave":"Save";
+  bookmark.setAttribute("aria-label",bookmark.title+" "+job.title);
+  bookmark.setAttribute("aria-pressed",String(!!job.bookmark));
+  bookmark.onclick=run(()=>request("bookmark",{jobId:job.id,enabled:!job.bookmark}));
+  actions.append(bookmark,menu);
+  row.append(select,body,date,status,actions);
+  return row;
+}
 
 const renderActivity=activityView({getJobs:()=>jobs,element,find,listingLink,openJob,run,show,timeLabel});
 
@@ -225,6 +309,11 @@ function render() {
   const visible=visibleRows();
   const counts = Object.fromEntries(statuses.map(status => [status, 0]));
   for (const job of jobs) counts[job.status]++;
+  counts.Applied=jobs.filter(inApplied).length;
+  find("next").hidden=!["Queued","Needs review"].includes(filter);
+  const activeFilters=["eligible","bookmarks"].filter(id=>find(id).checked).length;
+  const stage=find("stage-filter").value;
+  find("filter-label").textContent=(stage || "Filters")+(activeFilters ? " ("+activeFilters+")" : "");
   find("summary").textContent = `${counts.Queued} queued · ${counts["Needs review"]} to review · ${counts.Applied} applied · ${counts.Closed} closed`;
   find("next").disabled = !visible.some(({job}) => ["Queued", "Needs review"].includes(job.status) && job.url);
   find("export").disabled = jobs.length === 0;
@@ -244,7 +333,7 @@ function render() {
     details.querySelector("input[type=datetime-local]").value=pending.time;
   }
   find("more").hidden=visible.length<=pageSize;
-  find("select-page").checked=false;
+  updateSelection();
   renderInsights(jobs,latestSync);
   if (!visible.length) {
     const message = filter === "Queued" && !counts.Queued ? "Your queue is empty. Use Add jobs to import a shortlist or enter a listing." : "No applications in this view.";
@@ -873,29 +962,74 @@ async function importBatch(batch) {
   show([`Added ${result.added} · ${result.duplicates} already tracked.`, ...result.skipped].join(" "));
 }
 
-find("filters").addEventListener("click", event => {
-  const button = event.target.closest("button[data-status]");
-  if (!button) return;
-  filter = button.dataset.status;
+function selectTab(value) {
+  filter=value;
+  localStorage.setItem("applications.tab",filter);
   pageSize=30;
-  find("stage-filter").value="";
-  for (const choice of find("filters").querySelectorAll("button")) {
-    choice.setAttribute("aria-pressed", String(choice === button));
+  const sort=find("job-sort");
+  sort.value=localStorage.getItem("applications.sort."+filter) || defaultSort[filter];
+  if (!sort.value) sort.value=defaultSort[filter];
+  for (const choice of find("filters").querySelectorAll("[data-status]"))
+    choice.setAttribute("aria-pressed",String(choice.dataset.status===filter));
+  find("other-label").textContent=["Closed","Skipped"].includes(filter) ? filter : "More";
+}
+function density(compact) {
+  find("jobs").classList.toggle("compact",compact);
+  find("density").setAttribute("aria-pressed",String(compact));
+  find("density").title=compact ? "Switch to comfortable spacing" : "Switch to compact spacing";
+}
+density(localStorage.getItem("applications.compact")==="true");
+find("density").onclick=()=>{
+  const compact=!find("jobs").classList.contains("compact");
+  density(compact);
+  localStorage.setItem("applications.compact",String(compact));
+};
+selectTab(filter);
+document.addEventListener("click",event=>{
+  for (const menu of document.querySelectorAll(".dropdown[open]")) if (!menu.contains(event.target)) menu.open=false;
+});
+document.addEventListener("keydown",event=>{
+  if (event.key==="Escape") for (const menu of document.querySelectorAll(".dropdown[open]")) {
+    menu.open=false;
+    menu.querySelector("summary").focus();
   }
+});
+find("filters").addEventListener("click",event=>{
+  const button=event.target.closest("button[data-status]");
+  if (!button) return;
+  find("other-label").parentElement.open=false;
+  find("stage-filter").value="";
+  selectTab(button.dataset.status);
   render();
 });
-
-for (const stage of statuses.slice(3,-2)) find("stage-filter").append(new Option(stage,stage));
-find("stage-filter").onchange=event=>{
-  filter=event.target.value || "All";
+for (const stage of hiringStages) find("stage-filter").append(new Option(stage,stage));
+find("stage-filter").onchange=()=>{
+  if (find("stage-filter").value && filter!=="All") selectTab("Applied");
+  find("filter-label").parentElement.open=false;
   pageSize=30;
-  for (const choice of find("filters").querySelectorAll("[data-status]")) choice.setAttribute("aria-pressed", String(choice.dataset.status===filter));
   render();
 };
-for (const id of ["job-query","bookmarks","job-sort","eligible"]) find(id).oninput=()=>{pageSize=30;render();};
+for (const id of ["job-query","bookmarks","job-sort","eligible"]) find(id).oninput=()=>{
+  if (id==="job-sort") localStorage.setItem("applications.sort."+filter,find(id).value);
+  pageSize=30;
+  render();
+};
 find("more").onclick=()=>{pageSize+=30;render();};
+function updateSelection() {
+  const picks=[...find("jobs").querySelectorAll(".pick:checked")];
+  const count=picks.length;
+  const total=find("jobs").querySelectorAll(".pick").length;
+  find("select-page").checked=count>0 && count===total;
+  find("select-page").indeterminate=count>0 && count<total;
+  find("bulk-actions").hidden=!count;
+  find("selected-count").textContent=count+" selected";
+  const eligible=picks.some(box=>["Queued","Needs review"].includes(box.parentElement.dataset.status));
+  find("skip-many").hidden=find("close-many").hidden=!eligible;
+}
+find("jobs").addEventListener("change",event=>{if (event.target.matches(".pick")) updateSelection();});
 find("select-page").onchange=event=>{
   for (const box of document.querySelectorAll(".pick")) box.checked=event.target.checked;
+  updateSelection();
 };
 for (const [id,action] of [["shortlist","save"],["skip-many","Skipped"],["close-many","Closed"]]) {
   find(id).onclick=run(async()=>{
@@ -903,7 +1037,7 @@ for (const [id,action] of [["shortlist","save"],["skip-many","Skipped"],["close-
     if (!ids.length) throw Error("Select one or more applications first.");
     if (action!=="save" && !confirm("Mark eligible queued and review jobs as "+action+"?")) return;
     const result=await request("bulk",{ids,action});
-    show(result.changed+" jobs updated.");
+    offerUndo(result,result.changed+" jobs updated.");
   });
 }
 find("limits").onsubmit=run(async event=>{
@@ -1057,5 +1191,17 @@ function refreshHealth() {
 window.addEventListener("focus", refreshHealth);
 window.addEventListener("hashchange", refreshHealth);
 window.setInterval(refreshHealth, 60_000);
+// Refresh relative times without replacing controls or discarding selections.
+function refreshJobTimes() {
+  if (document.hidden || find("jobs").closest("[data-view]").hidden) return;
+  const byId=new Map(jobs.map(job=>[job.id,job]));
+  for (const row of find("jobs").querySelectorAll(".job-row")) {
+    const job=byId.get(row.dataset.id);
+    if (job) row.querySelector(".job-time").textContent=dateLine(job);
+  }
+}
+window.setInterval(refreshJobTimes,60_000);
+window.addEventListener("hashchange",refreshJobTimes);
+document.addEventListener("visibilitychange",refreshJobTimes);
 
 void bindPause(find("global-pause"), message => show(message, true));

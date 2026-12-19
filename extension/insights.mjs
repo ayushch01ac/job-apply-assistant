@@ -1,4 +1,4 @@
-import {portal,webUrl,todayLocal} from "./model.mjs";
+import {portal,webUrl,todayLocal,statuses} from "./model.mjs";
 import {skillSet,assess,rank} from "./matching.mjs";
 import {readiness} from "./queue.mjs";
 
@@ -47,14 +47,46 @@ export function promptFor(job,kind) {
       skills:job.requiredSkills,preferred:job.preferredSkills})].join("\n");
 }
 
-export function visibleJobs(jobs,filter,query,order,bookmarks,prefs,terms) {
+export const hiringStages=statuses.slice(2,-2);
+export const inApplied=job=>hiringStages.includes(job.status);
+
+export function latestEvent(job) {
+  return (job.runs??[]).reduce((latest,run)=>{
+    const event=run.events.at(-1);
+    return event && (!latest || Date.parse(event.at)>Date.parse(latest.at)) ? event : latest;
+  },null);
+}
+
+export function appliedTime(job) {
+  if (job.appliedAt) return job.appliedAt;
+  const receipt=job.runs?.flatMap(run=>run.events).find(event=>event.state==="Confirmed" &&
+    (!job.appliedDate || todayLocal(new Date(event.at))===job.appliedDate));
+  return receipt ? Date.parse(receipt.at) : 0;
+}
+
+export function trackerTime(job,order) {
+  const added=job.discoveredAt || 0;
+  if (order==="added") return added;
+  if (order==="new") return Date.parse(job.postedDate) || added;
+  if (order==="status") return job.statusAt || added;
+  const attempt=Date.parse(latestEvent(job)?.at) || 0;
+  if (order==="attempt") return attempt || job.statusAt || added;
+  const applied=appliedTime(job) || Date.parse(job.appliedDate+"T00:00:00") || 0;
+  if (order==="applied") return applied;
+  return Math.max(added,attempt,applied,job.statusAt||0,job.rejectedAt||0,job.activityAt||0);
+}
+
+export function visibleJobs(jobs,filter,query,order,bookmarks,prefs,terms,stage="") {
   const known=skillSet(terms);
-  const rows=jobs.filter(job=>(filter==="All" || filter===job.status) && (!bookmarks || job.bookmark) &&
+  const rows=jobs.filter(job=>(filter==="All" || (filter==="Applied" ? inApplied(job) : filter===job.status)) && (!stage || job.status===stage) && (!bookmarks || job.bookmark) &&
     [job.company,job.title,job.location,job.requisition,job.source,...(job.requiredSkills??[]),...(job.preferredSkills??[])]
       .join(" ").toLowerCase().includes(query.trim().toLowerCase()))
     .map(job=>({job,fit:assess(job,prefs,known)}));
   if (order==="fit") rows.sort(rank);
-  if (order==="new") rows.sort((a,b)=>(Date.parse(b.job.postedDate)||b.job.discoveredAt||0)-(Date.parse(a.job.postedDate)||a.job.discoveredAt||0));
+  else if (order!=="queue") {
+    for (const row of rows) row.timestamp=trackerTime(row.job,order);
+    rows.reverse().sort((a,b)=>b.timestamp-a.timestamp);
+  }
   return rows;
 }
 
@@ -163,7 +195,7 @@ export function jobExtras(job,fit,{sync,approved,resumeName,copies,request,run,s
     await navigator.clipboard.writeText(promptFor(job,select.value));
     show("Copied. Choose whether to paste it in your assistant.");
   }));
-  if (job.status==="Queued") container.append(node("p",readiness(job,fit,sync,approved,!!resumeName),fit.reasons.length?"source-warning":"muted"));
+  if (job.status==="Queued") details.append(node("p",readiness(job,fit,sync,approved,!!resumeName),fit.reasons.length?"source-warning":"muted"));
   container.append(details);
   return container;
 }
