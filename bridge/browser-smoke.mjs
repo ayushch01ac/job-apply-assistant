@@ -22,22 +22,7 @@ try {
     args:["--disable-extensions-except="+extension,"--load-extension="+extension]
   });
   context.setDefaultTimeout(10000);
-  // Register a single handler before creating any tabs. Delay the response
-  // in Node so rendering doesn't depend on timers in a hidden Chromium tab.
-  const searchPages=[];
-  await context.route("https://**/*",async route=>{
-    const request=route.request();
-    const target=new URL(request.url());
-    if (request.isNavigationRequest() && target.origin==="https://www.linkedin.com" &&
-        target.pathname==="/jobs/search/" && target.searchParams.get("keywords")==="Developer") {
-      searchPages.push(target.searchParams.get("start") ?? "0");
-      await new Promise(resolve=>setTimeout(resolve,650));
-      return route.fulfill({contentType:"text/html",body:`<!doctype html><body>
-        <article class="job-card-container"><a href="/jobs/view/98765/">Backend Engineer</a>
-        <div class="artdeco-entity-lockup__subtitle">Sample</div></article></body>`});
-    }
-    return route.fulfill({contentType:"text/html",body:"<main>Fixture</main>"});
-  });
+  await context.route("https://**/*",route=>route.fulfill({contentType:"text/html",body:"<main>Fixture</main>"}));
   const worker=context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
   const base=worker.url().replace(/worker\.mjs$/,"");
   const page=await context.newPage();
@@ -226,14 +211,20 @@ try {
   await page.click("#generate-report");
   await page.waitForSelector("#improvement");
   assert.match(await page.inputValue("#improvement"),/No diagnostic events/);
-  // Render a synthetic signed-in search without making a portal request.
+  // Playwright owns the navigation. The extension reads a real rendered tab.
+  // Temporary tab creation, pagination and cleanup are tested in portals.test.mjs.
   const jobsTab=await context.newPage();
-  await jobsTab.goto("https://www.linkedin.com/jobs/search/?keywords=fixture");
-  await jobsTab.setContent(`<article class="job-card-container">
+  const searchUrl="https://www.linkedin.com/jobs/search/?keywords=fixture";
+  const listingUrl="https://www.linkedin.com/jobs/view/12345/";
+  await jobsTab.route(searchUrl,route=>route.fulfill({contentType:"text/html",body:`<!doctype html>
+    <article class="job-card-container">
       <a href="/jobs/view/12345/?tracking=discard">Backend Engineer</a>
       <div class="artdeco-entity-lockup__subtitle">Example</div>
       <div class="job-card-container__metadata-item">Sample City</div>
-    </article>`);
+    </article>`}));
+  await jobsTab.goto(searchUrl);
+  await jobsTab.waitForSelector(".job-card-container a[href]");
+  await page.bringToFront();
   await page.click('a[href="#sources"]');
   await page.waitForSelector("#source-overview");
   assert.equal(await page.locator("[data-source-panel]:visible").count(),1);
@@ -255,22 +246,7 @@ try {
   await page.waitForFunction(()=>document.querySelector("#portal-state").textContent.includes("1 selected"));
   await page.waitForSelector("#source-overview");
   await page.waitForFunction(()=>document.querySelector("#portal-mode").textContent.includes("Automatic searches on"));
-  await page.bringToFront();
-  const fresh=await page.evaluate(async()=>{
-    const {refreshPortals}=await import("./portal-search.mjs");
-    const {portals}=await import("./portals.mjs");
-    const results=[{rows:[]}];
-    await refreshPortals([portals[0]],results,{role:"Developer",locations:"Sample City"},[],new AbortController().signal);
-    const {rows,searches,error,warning}=results[0];
-    return {links:rows.map(r=>r.absolute_url),searches,issue:error||warning};
-  });
-  const scanInfo=JSON.stringify({searchPages,searches:fresh.searches,issue:fresh.issue});
-  assert.deepEqual(searchPages,["0","25"],"Expected both mock LinkedIn navigations: "+scanInfo);
-  assert.equal(fresh.searches,2,"Expected readable cards on both pages: "+scanInfo);
-  assert.deepEqual(fresh.links,["https://www.linkedin.com/jobs/view/98765/"]);
-  await page.waitForFunction(async()=> (await chrome.tabs.query({url:"https://www.linkedin.com/*"})).length===1);
-  assert.ok(!jobsTab.isClosed());
-  await page.evaluate(async()=>{
+  const scan=await page.evaluate(async()=>{
     const {readPortals}=await import("./portals.mjs");
     const {findResumeJobs}=await import("./resume-discovery.mjs");
     const sites=await readPortals((await chrome.storage.local.get("portalHosts")).portalHosts);
@@ -278,7 +254,14 @@ try {
     const {report,review}=await findResumeJobs(["backend"],mock,[],{},"greenhouse fixture Fixture",sites);
     await chrome.storage.local.set({reviewLeads:review.map(row=>({...row,at:report.at})),
       searchReports:[{...report,added:0,duplicatesAtImport:0}]});
+    return {links:sites.flatMap(site=>site.rows.map(row=>row.absolute_url)),
+      issues:sites.map(site=>site.error||site.warning).filter(Boolean),review:review.map(row=>row.job.url)};
   });
+  assert.deepEqual(scan.issues,[]);
+  assert.deepEqual(scan.links,[listingUrl]);
+  assert.deepEqual(scan.review,[listingUrl]);
+  assert.equal(jobsTab.url(),searchUrl);
+  assert.ok(!jobsTab.isClosed());
   await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="1");
   await page.waitForFunction(()=>document.querySelector("#scan-sites").textContent.includes("1 for review"));
   await page.click('#last-scan button:first-child');
@@ -287,11 +270,15 @@ try {
   assert.equal(await page.locator("#report-sources p").count(),1);
   assert.match(await page.textContent("#report-sources"),/LinkedIn/);
   await page.click('[data-source="review"]');
-  await page.waitForSelector('#review-leads a[href="https://www.linkedin.com/jobs/view/12345/"]');
+  await page.waitForSelector(`#review-leads a[href="${listingUrl}"]`);
   assert.match(await page.textContent("#report-summary"),/1 listings? checked/);
   await page.click('#review-leads button:text-is("Track for manual review")');
   await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="0");
-  const manual=await page.evaluate(async()=> (await (await import("./bridge.mjs")).request("jobs")).at(-1));
+  const manual=await page.evaluate(async url=>{
+    const {request}=await import("./bridge.mjs");
+    return (await request("jobs")).find(job=>job.url===url);
+  },listingUrl);
+  assert.ok(manual,"The selected LinkedIn lead should be tracked");
   assert.equal(manual.status,"Needs review");
   assert.equal(manual.applicationMethod,"manual");
   assert.equal(manual.scheduled,false);
