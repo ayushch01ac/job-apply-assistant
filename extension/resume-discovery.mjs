@@ -61,7 +61,7 @@ function primaryReason(reasons) {
 
 // Process each response before taking another board, so only a few full
 // descriptions are in memory at a time. Keep the counts even on partial runs.
-export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal, progress) {
+export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal, progress, priorReview=new Set()) {
   const prefs = {...normalizeSearchPreferences(values),blocked:values.blocked};
   const preferred = new Set(resumeTerms([prefs.role, prefs.skills].join(" ")));
   const keywords = new Set(terms);
@@ -167,11 +167,15 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
   const compare=(a,b)=>a.tier-b.tier || a.freshness-b.freshness || Number(b.fit.preferred)-Number(a.fit.preferred) ||
     b.score-a.score || rank(a,b) || b.updated-a.updated || a.job.url.localeCompare(b.job.url);
   function shortlist(entries,outcome) {
-    entries.sort(compare).forEach(({source},i)=>count(source,i<searchLimit ? outcome : "overflow"));
+    entries.sort((a,b)=>outcome==="review" ?
+      Number(priorReview.has(canonical(a.job.url)))-Number(priorReview.has(canonical(b.job.url))) || compare(a,b) :
+      compare(a,b)).forEach(({source},i)=>count(source,i<searchLimit ? outcome : "overflow"));
     return entries.slice(0,searchLimit);
   }
   const jobs=shortlist(matches,"matched").map(m=>m.job);
   const review=shortlist(reviews,"review").map(({job,reason,source})=>({job,reason,site:source.name}));
+  // Eligible overflow should not evict a previously saved lead.
+  for (const {job} of reviews.slice(searchLimit)) rechecked.delete(canonical(job.url));
   const failed=sources.filter(s=>s.error).length;
   const report={at:now,dates,sources,failed,total:sources.reduce((n,s)=>n+s.total,0),counts:{}};
   for (const source of sources) for (const [key,n] of Object.entries(source.counts))

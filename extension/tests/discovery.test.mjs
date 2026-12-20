@@ -111,3 +111,14 @@ test("a total outage is distinguishable from a successful empty scan",async()=>{
   assert.equal(result.report.failed,result.report.sources.length);
   assert.match(result.report.sources[0].error,/unavailable/);
 });
+
+test("new eligible cards get review capacity without evicting earlier valid overflow",async()=>{
+  const rows=Array.from({length:21},(_,i)=>({id:String(i+100),title:"Backend Engineer",company:"Example",
+    absolute_url:"https://www.linkedin.com/jobs/view/"+(100+i)+"/",location:{name:"Home"}}));
+  const known=new Set(rows.slice(0,20).map(row=>"linkedin.com/jobs/view/"+row.id));
+  const result=await findResumeJobs(["backend"],async()=>({ok:true,json:async()=>({jobs:[]})}),[],{},
+    "greenhouse fixture Fixture",[{name:"LinkedIn",portal:true,rows}],undefined,undefined,known);
+  assert.equal(result.review.length,20);
+  assert.equal(result.review[0].job.url,rows[20].absolute_url);
+  assert.equal([...known].filter(k=>!result.rechecked.has(k)).length,1);
+});

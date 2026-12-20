@@ -107,6 +107,8 @@ try {
   await page.uncheck("#jobs .pick");
   await page.click("#jobs .job-menu summary");
   await page.click("#jobs .job-menu button:text-is('Skip')");
+  await page.selectOption("#skip-reason","salary");
+  assert.match(await page.evaluate(async()=> (await import("./bridge.mjs")).request("diagnostics")),/skip salary 1/);
   await page.click("#undo");
   await page.waitForSelector("#jobs .pick");
   await page.click("#jobs .extras summary");
@@ -175,6 +177,36 @@ try {
   assert.equal(await page.inputValue("#job-sort"),"added");
   await page.click('a[href="#analytics"]');
   await page.waitForSelector("#stats .metric");
+  const fixture=await context.newPage();
+  await fixture.goto(listing);
+  await fixture.setContent('<form><input type="email"><input aria-label="City"><input aria-label="Test field"></form>');
+  await page.evaluate(async url=>{
+    const [tab]=await chrome.tabs.query({url});
+    const target={tabId:tab.id};
+    await chrome.scripting.executeScript({target,files:["content.js"]});
+    await chrome.scripting.executeScript({target,func:()=>globalThis.jobApplyForms.fill({email:"sample@example.org"},null,true)});
+  },listing);
+  assert.equal(await fixture.inputValue("input[type=email]"),"sample@example.org");
+  await fixture.locator("input[type=email]").focus();
+  await fixture.fill("input[type=email]","changed@example.org");
+  await fixture.keyboard.press("Tab");
+  await fixture.keyboard.type("Town");
+  await fixture.keyboard.press("Tab");
+  await page.waitForFunction(async()=> (await (await import("./bridge.mjs")).request("diagnostics")).includes("field manual city"));
+  await fixture.close();
+  await page.click("#generate-report");
+  await page.waitForSelector("#improvement");
+  const summary=await page.inputValue("#improvement");
+  assert.match(summary,/marked Interview 1/);
+  assert.match(summary,/field edited email input 1/);
+  assert.match(summary,/field manual city input 1/);
+  assert.doesNotMatch(summary,/example|Fixture|Town|Synthetic note|Test field|skip salary/);
+  page.once("dialog",dialog=>dialog.accept());
+  await page.click("#clear-report");
+  await page.waitForSelector("#improvement",{state:"hidden"});
+  await page.click("#generate-report");
+  await page.waitForSelector("#improvement");
+  assert.match(await page.inputValue("#improvement"),/No diagnostic events/);
   // Render a synthetic signed-in search without making a portal request.
   const jobsTab=await context.newPage();
   await jobsTab.goto("https://www.linkedin.com/jobs/search/?keywords=fixture");
@@ -197,11 +229,25 @@ try {
   await page.click('[data-source="overview"]');
   await page.click("#choose-sites");
   await page.waitForSelector("#portal-settings[open]");
+  assert.deepEqual(await page.locator("#portal-list input").evaluateAll(inputs=>inputs.map(i=>i.value)),["www.linkedin.com","www.naukri.com"]);
   await page.check('#portal-list input[value="www.linkedin.com"]');
+  await page.check("#auto-portals");
   await page.click("#portals button");
   await page.waitForFunction(()=>document.querySelector("#portal-state").textContent.includes("1 selected"));
   await page.waitForSelector("#source-overview");
-  assert.equal(await page.getAttribute("#scan-sites a","href"),"https://www.linkedin.com/jobs/search/");
+  await page.waitForFunction(()=>document.querySelector("#portal-mode").textContent.includes("Automatic searches on"));
+  await context.route("https://www.linkedin.com/jobs/search/**",route=>route.fulfill({contentType:"text/html",
+    body:'<script>setTimeout(()=>document.body.innerHTML=\`<article class="job-card-container"><a href="/jobs/view/98765/">Backend Engineer</a><div data-company>Sample</div></article>\`,650)</script><body></body>'}));
+  const fresh=await page.evaluate(async()=>{
+    const {refreshPortals}=await import("./portal-search.mjs");
+    const {portals}=await import("./portals.mjs");
+    const results=[{rows:[]}];
+    await refreshPortals([portals[0]],results,{role:"Developer",locations:"Sample City"},[],new AbortController().signal);
+    return results[0].rows.map(r=>r.absolute_url);
+  });
+  assert.deepEqual(fresh,["https://www.linkedin.com/jobs/view/98765/"]);
+  assert.equal(context.pages().filter(p=>p.url().includes("linkedin.com")).length,1);
+  assert.ok(!jobsTab.isClosed());
   await page.evaluate(async()=>{
     const {readPortals}=await import("./portals.mjs");
     const {findResumeJobs}=await import("./resume-discovery.mjs");

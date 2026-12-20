@@ -317,6 +317,8 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
 #bulk-actions { background:#f5f8f5; }
 #undo-toast { position:fixed; bottom:22px; left:50%; transform:translateX(-50%); z-index:5;
   padding:8px 12px 8px 18px; background:var(--green); color:white; border-radius:12px; width:max-content; max-width:95vw; }
+#skip-reason { max-width:100%; border-radius:6px; padding:4px; margin-left:6px; color:#17352d; background:white; }
+#improvement { margin:12px 0; font:13px/1.6 ui-monospace,monospace; }
 #undo { margin-left:12px; min-height:30px; padding:4px 12px; }
 .tracker .job-row { display:grid; grid-template-columns:auto minmax(0,1fr) 140px 132px 170px; gap:10px; scroll-margin-top:160px; }
 .tracker .job-row .row-actions { max-width:none; gap:3px; }

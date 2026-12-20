@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {portals,readPortals,resultPage,selectedPortals,visibleListings} from "../portals.mjs";
+import {portals,readPortals,resultPage,savedPortalHosts,selectedPortals,visibleListings} from "../portals.mjs";
 import {portalStatus} from "../discovery-view.mjs";
 import {searchCriteria} from "../search.mjs";
 import {webSearchPrompt} from "../web-chat.mjs";
@@ -9,10 +9,6 @@ test("only configured search pages and canonical job paths qualify",()=>{
   const pairs=[
     ["/jobs/search/?keywords=example","/jobs/view/12345/"],
     ["/developer-jobs-in-india","/job-listings-developer-12345678"],
-    ["/candidate/opportunities/","/engineer-at-fixture-12345/"],
-    ["/jobs","/jobs/11111-developer"],
-    ["/search/developer-jobs","/job/engineer-example-4321"],
-    ["/job-search/developer-jobs","/jobs/developer/fixture/321"]
   ];
   assert.throws(()=>selectedPortals(["www.linkedin.com.example.org"]));
   for (const [i,site] of portals.entries()) {
@@ -70,21 +66,84 @@ test("prompts distinguish verified batches, review leads and unavailable sources
     assert.ok(prompt.includes(part),part);
 });
 
-test("Instahyre accepts a linked employer and role heading, never a profile or unlabeled action",()=>{
-  const site=portals.find(s=>s.name==="Instahyre");
-  const origin="https://"+site.host,href=origin+site.start;
-  globalThis.location={origin,href,pathname:site.start};
-  const heading={innerText:"Fixture – Backend Engineer"};
-  const card={querySelector:q=>q===".employer-job-name"?heading:null};
-  const link={href:origin+"/backend-engineer-at-fixture-101/?ref=discard",innerText:"Details",
-    getClientRects:()=>[{}],closest:()=>card,querySelector:()=>null};
-  globalThis.document={querySelectorAll:()=>[link]};
-  const [row]=visibleListings(href,site);
-  assert.equal(row.company,"Fixture");
-  assert.equal(row.title,"Backend Engineer");
-  assert.equal(row.absolute_url,origin+"/backend-engineer-at-fixture-101/");
-  heading.innerText="Fixture";
+import {portalQueries,refreshPortals,searchUrl} from "../portal-search.mjs";
+
+test("old site selections only retain opted-in LinkedIn and Naukri hosts",()=>{
+  const retired=["www.instahyre.com","wellfound.com","www.foundit.in","www.shine.com"];
+  assert.deepEqual(portals.map(site=>site.name),["LinkedIn","Naukri"]);
+  assert.deepEqual(savedPortalHosts([...retired,"www.naukri.com"]),["www.naukri.com"]);
+  assert.deepEqual(savedPortalHosts(retired),[]);
+  for (const host of retired) assert.throws(()=>selectedPortals([host]),/supported/);
+});
+
+test("portal searches rotate saved labels and only use fixed résumé categories",()=>{
+  const prefs={role:"Permanent Java Backend Developer, Software Engineer II",locations:"Home, Nearby",joining:"private",compensation:"secret"};
+  const [first,next]=portalQueries(prefs,["private"],0);
+  assert.deepEqual(first,{role:"Java Backend Developer",place:"Home"});
+  assert.deepEqual(next,{role:"Software Engineer II",place:"Nearby"});
+  assert.notEqual(portalQueries(prefs,[],1)[1].role,next.role);
+  assert.equal(portalQueries({},["private","product manager"],0)[0].role,"Product Manager");
+  assert.equal(portalQueries({},["private"],0)[0].role,"");
+  for (const site of portals) {
+    const url=searchUrl(site,first);
+    assert.ok(resultPage(url,site),url);
+    assert.doesNotMatch(url,/secret|private/);
+    assert.match(url,/java.*backend.*developer/i);
+    assert.match(url,/home/i);
+  }
+});
+
+test("automatic scans wait for cards, preserve user tabs and respect cancellation and permissions",async t=>{
+  const site=portals[1],removed=[],opened=[];
+  let allowed=true,activate,mode="slow",reads=0,controller;
+  const url="https://www.naukri.com/job-listings-sample-123";
+  t.mock.method(globalThis,"setTimeout",fn=>queueMicrotask(fn));
+  globalThis.chrome={permissions:{contains:async()=>allowed},tabs:{
+    onActivated:{addListener:fn=>{activate=fn;},removeListener:()=>{activate=null;}},
+    create:async options=>{opened.push(options);return {id:opened.length};},
+    get:async id=>{
+      if (mode==="active") activate({tabId:id});
+      if (mode==="pause") controller.abort();
+      return {id,url:mode==="redirect"?"https://www.naukri.com/login":opened[id-1].url,status:"complete"};
+    },
+    remove:async id=>removed.push(id)
+  },scripting:{executeScript:async()=>[{result:++reads===1?[]:[{absolute_url:url}]}]}};
+  async function scan() {
+    controller=new AbortController();
+    const results=[{rows:[],error:"Open a job search tab"}];
+    await refreshPortals([site],results,{},[],controller.signal);
+    return results[0];
+  }
+  const result=await scan();
+  assert.equal(result.error,undefined);
+  assert.equal(result.rows.length,1);
+  assert.equal(reads,4);
+  assert.equal(opened[0].active,false);
+  mode="active";
+  await scan();
+  mode="pause";
+  await scan();
+  mode="redirect";
+  assert.match((await scan()).error,/sign-in/);
+  allowed=false;
+  assert.match((await scan()).error,/access/);
+  assert.equal(opened.length,4);
+  assert.deepEqual(removed,[1,3,4]);
+  assert.equal(reads,4);
+});
+
+test("LinkedIn button results require a posting ID or a verified selected detail link",()=>{
+  const site=portals[0],origin="https://www.linkedin.com",pathname="/jobs/search-results/";
+  const href=origin+pathname+"?currentJobId=123";
+  assert.ok(resultPage(href,site));
+  globalThis.location={origin,pathname,href};
+  const card={innerText:"Backend Engineer\nExample\nSample City",getClientRects:()=>[{}],querySelector:()=>true,
+    closest:()=>null,getAttribute:key=>key==="aria-label"?"Selected, Backend Engineer":null};
+  const anchor={href:origin+"/jobs/view/123/",innerText:"Backend Engineer",getClientRects:()=>[{}],closest:()=>null};
+  globalThis.document={querySelectorAll:q=>q==="a[href]"?[anchor]:[card]};
+  assert.equal(visibleListings(href,site)[0].absolute_url,anchor.href);
+  anchor.href=origin+"/jobs/view/456/";
   assert.deepEqual(visibleListings(href,site),[]);
-  link.href=origin+"/candidate/profile/";
-  assert.deepEqual(visibleListings(href,site),[]);
+  card.closest=()=>({dataset:{jobId:"789"}});
+  assert.equal(visibleListings(href,site)[0].id,"789");
 });

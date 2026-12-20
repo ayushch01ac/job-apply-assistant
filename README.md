@@ -1,51 +1,10 @@
-# Job Apply Assistant
+# Job Apply Assistant · 1.8.0
 
 Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave, and track applications locally.
 
 **You need** a résumé PDF with selectable text (up to 3 MB) and **Scheduled** in your ChatGPT or Claude account. You can skip the terminal, Node.js, desktop app and API keys.
 
-[First install](#first-install) · [Daily search options](#daily-search-options) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
-
-## Upgrading to 1.6.1
-
-Reload **Job Apply Assistant** from the extensions page in Chrome or Brave, then reopen the tracker. Keep the same extension folder. Existing profiles, approvals, history, scheduled feed links and saved board selections are preserved. There is no new required permission.
-
-- The built-in selection now contains 120 employer boards. If you saved your own selection, **Job sources → Search settings → Choose employer boards → Show defaults** previews the new list. Save only if you want to replace your selection.
-- In **Job sources → Overview → Choose sites**, select sites and grant access. Use **Open jobs** beside each saved site, run a search there and keep its results open. A feed or profile page cannot supply job cards. Use **Search local sources now** to see progress and updated counts. **Sync now** checks existing assistant results. Neither button runs an AI search.
-- Check **Review** for leads that need manual verification. Existing hosted tasks keep their own instructions. If yours has not already been updated, use **Search settings → Copy update for existing task** and paste into the same assistant.
-- The hosted prompt asks for up to 20 verified jobs per search. It checks employer sites and each named portal separately, including Hirist, Foundit, Shine and Weekday. It prioritizes the last 72 hours, then seven days, then unseen strong matches through 14 days. Results depend on public access and verification. The assistant reports discovery sources, observed outcomes, gaps and review leads in its reply. Only verified jobs belong in the feed. Chat replies use blocks of at most 12 and Library feeds use batches of at most six.
-
-### Finding your way around Job sources
-
-| Section | What to check |
-| --- | --- |
-| **Overview** | Run a local search or sync assistant results. The four totals open the latest report, Applications, Review or source issues. Site status reflects the last scan. |
-| **Review** | Inspect leads across recent scans. The badge counts leads still waiting for you, so it can differ from the latest scan. |
-| **Reports** | Select a run to see posting dates and rejection counts. Filter the breakdown to signed-in sites, issues or sources with matches. |
-| **Search settings** | Edit your criteria, choose boards and signed-in sites, or pause local matching. |
-| **Connections** | Manage assistant feeds, the one-time prompt, import settings and the optional local CLI. |
-
-### Reading the local report
-
-Local matches come from public employer boards. The extension checks a maximum of six boards at a time. When an employer supplies a publication date, roles over 14 days old are excluded. Undated roles remain eligible. An update timestamp alone does not establish a posting date. A local search adds up to 20 ranked matches to the tracker without automatically opening them.
-
-**Signed-in job tabs** optionally checks loaded cards from LinkedIn, Naukri, Instahyre, Wellfound, Foundit and Shine in the same browser profile. This feature reads up to five open search tabs per selected site and 100 recognized cards per tab. It does not sign in, refresh pages, paginate or pass your session to a hosted assistant. Hidden cards, unsupported layouts and tabs that have been discarded may yield no readable results. Uncheck a site and save to stop reading it. Manage the underlying site permission separately in the browser if other features no longer need it.
-
-**Review only** keeps up to 20 additional leads per scan, including recognized portal cards and relevant relocation roles where undisclosed pay is allowed but the budget is unverified. Check each link and compensation. **Track for manual review** creates a manual record in **Needs review**. **Dismiss** removes the lead from this list and it may reappear in a later scan. Review leads are local, limited to 100 and retained for up to seven days across scans. Replacing the résumé or changing search preferences clears the review list. Deselecting a site removes only leads from that site.
-
-**Local search report** groups loaded rows by their first outcome, including duplicates, eligibility filters and overflow. Source failures appear separately. A match may already have arrived through another import by the time the scan completes. The report shows how many were actually added. History covers up to 28 scans over seven days. These counts describe what the extension could read. They cannot measure all vacancies posted across a city.
-
-### Upgrading from before 1.5
-
-Version 1.5 adds optional role suggestions and an exact-question editor. Existing profiles, screening answers, résumé files and employer approvals need no conversion. To keep your current search, leave the suggestions alone.
-
-### Upgrading from before 1.4
-
-Export an encrypted backup before reloading the extension in the same folder. Existing jobs and activity migrate to IndexedDB automatically. The worker removes the old job array after the database transaction commits. Older versions cannot read the migrated database. Saved sources and completed setup stay in place.
-
-Your existing scheduled search still works. To request structured pay, skill and experience data, go to **Job sources → Search settings → Copy update for existing task**. Review the text, paste it into your existing task and confirm the update there. Avoid creating a second schedule. The extension cannot edit the hosted task directly.
-
-No new AI service is required. Local matching, reminders, form handling, analytics and PDF selection make no model calls. Optional writing prompts copy public listing details for manual use. Longer scheduled replies may count against existing plan limits. Local CLI scheduling is optional and can consume separate credits.
+[First install](#first-install) · [Improvement report](#improvement-report) · [Daily search options](#daily-search-options) · [Why is a job queued?](#why-is-a-job-queued) · [Change settings](#change-settings-without-reinstalling) · [Troubleshooting](#troubleshooting) · [Optional integrations](#optional-integrations)
 
 ## First install
 
@@ -94,7 +53,7 @@ Use **Job sources → Overview → Sync now** to see how many jobs were added an
 
 ## Daily search options
 
-Open **Job sources** to manage these independently. You can keep your existing scheduled task and results connection after updating.
+Open **Job sources** to manage these independently. Local matching, reminders, form handling, analytics and PDF selection make no model calls. Optional CLI scheduling can consume separate credits.
 
 | Option | Where it runs | Model choice |
 | --- | --- | --- |
@@ -105,6 +64,36 @@ Open **Job sources** to manage these independently. You can keep your existing s
 **Prepare one-time search** prepares a one-time prompt from your saved preferences. Copy it into a chat with your résumé or skills summary, choose a model there and send it. The prompt does not include the PDF or extracted résumé text. **Sync now** checks existing results. For an unconnected chat, paste the JSON into **Add jobs**.
 
 **Avoid duplicate searches.** A browser login does not start a task or sign in a CLI. The extension cannot inspect or enforce the hosted model or verify the schedule. Check the provider before enabling a second schedule. Disconnecting an import source does not stop either schedule.
+
+## Job sources
+
+Under **Job sources → Overview → Choose sites**, select LinkedIn or Naukri and grant access. Enable **Open fresh searches automatically** and save to include temporary search tabs. Otherwise, leave your results tabs open. **Search local sources now** runs the local scan. **Sync now** checks assistant results. Both work without new AI calls.
+
+The hosted prompt asks for up to 20 verified jobs per search. It checks employer sites and portals including Hirist, Foundit, Shine and Weekday. It prioritizes the last 72 hours, then seven days, then unseen strong matches through 14 days. Only verified jobs belong in the feed. Chat replies use blocks of at most 12 and Library feeds use batches of at most six.
+
+### Finding your way around Job sources
+
+| Section | What to check |
+| --- | --- |
+| **Overview** | Run a local search or sync assistant results. The four totals open the latest report, Applications, Review or source issues. Site status reflects the last scan. |
+| **Review** | Inspect leads across recent scans. The badge counts leads still waiting for you, so it can differ from the latest scan. |
+| **Reports** | Select a run to see posting dates and rejection counts. Filter the breakdown to signed-in sites, issues or sources with matches. |
+| **Search settings** | Edit your criteria, choose boards and signed-in sites, or pause local matching. |
+| **Connections** | Manage assistant feeds, the one-time prompt, import settings and the optional local CLI. |
+
+### Reading the local report
+
+Local matches come from public employer boards. The extension checks a maximum of six boards at a time. When an employer supplies a publication date, roles over 14 days old are excluded. Undated roles remain eligible. An update timestamp alone does not establish a posting date. A local search adds up to 20 ranked matches to the tracker without automatically opening them.
+
+**Job sites** checks up to five already open results tabs per selected site. With automatic searches enabled, each manual or scheduled local scan also opens up to two temporary background tabs per site in sequence, with both sites running in parallel. Keep the browser running and sign in where needed. The extension leaves existing tabs alone and keeps temporary tabs you activate or pin.
+
+Local job site searches are limited to LinkedIn and Naukri. Both use role and location searches. Save simple comma-separated titles and places under Search settings. The first search uses the primary choices. The second rotates alternate titles and places when available. LinkedIn can use a second results page for a single query. Without a saved role the extension tries known role categories from résumé terms, then falls back to the site's jobs page. Search labels are visible to the site and may appear in browser history. The extension does not save search URLs or send résumé text or contact fields.
+
+Each temporary tab waits briefly for rendered links and scrolls up to twice, reading at most 100 recognized listings. Sign-in redirects, unsupported layouts, slow loads or discarded tabs can limit results. Use **Open jobs** when a site reports an issue, then retry. Turn off automatic searches to scan only the results you open. Deselect a site to stop scanning it. Site permissions can be managed separately in the browser.
+
+**Review only** keeps up to 20 additional leads per scan, including recognized portal cards and relevant relocation roles where undisclosed pay is allowed but the budget is unverified. Check each link and compensation. **Track for manual review** creates a manual record in **Needs review**. **Dismiss** removes the lead from this list and it may reappear in a later scan. Review leads are local, limited to 100 and retained for up to seven days across scans. Replacing the résumé or changing search preferences clears the review list. Deselecting a site removes only leads from that site.
+
+**Local search report** groups loaded rows by their first outcome, including duplicates, eligibility filters and overflow. Source failures appear separately. A match may already have arrived through another import by the time the scan completes. The report shows how many were actually added. History covers up to 28 scans over seven days. These counts describe what the extension could read. They cannot measure all vacancies posted across a city.
 
 ## Searching across professions
 
@@ -117,7 +106,7 @@ The browser uses the active résumé and your own preferences. **Job sources →
 
 ## Use the Applications tracker
 
-- **Queue** shows newly discovered jobs first. **Needs review** shows the latest attempts first. **Applied** sorts by application time and includes later hiring stages. Older records use the confirmation time or saved application date when available.
+- **Queue** shows newly discovered jobs first. **Needs review** shows the latest attempts first. **Applied** sorts by application time and includes later hiring stages. Records without an application timestamp use the confirmation time or saved application date when available.
 - **All** shows the latest activity. Find **Closed** and **Skipped** under **More**. The tracker remembers your tab, each tab’s sort order and the **Compact** setting. Display sorting leaves automatic match ranking unchanged.
 - Click a title to visit the listing. **Open** or **Review** opens the tracked workflow. Use the status badge to change stage, the star to save a role and **⋮** for other actions. Select rows to reveal bulk actions. **Undo** is available for 12 seconds after skipping or archiving unchanged roles.
 
@@ -147,6 +136,18 @@ In **Applications**, expand a queued role by clicking its fit score or details. 
 - **Overview** shows current activity and reminders. Save a local date, time and private notes in a job’s details. Use the status menu for recruiter contact, assessments, interviews, offers, acceptance and rejection. **Analytics** uses applied dates and recorded milestones. Mark Applied when you submit manually.
 - **Optional writing help** prepares interview, recruiter, screening, résumé and cover letter prompts. The button only copies text. It excludes saved answers, notes and PDFs.
 
+## Improvement report
+
+In **Analytics → Generate improvement report**, review the last 20 days of local diagnostics. Use **Copy report** or **Download report** to share a snapshot with your coding assistant when planning fixes. Generate it before the earliest events expire if you want the full first window.
+
+- **Search and review** counts local matches, exclusions, unavailable sources, imports and filter use. After you skip one or more jobs, choose an optional reason beside **Undo**. It applies to all jobs skipped in that action. Undo removes the reason for restored jobs.
+- **Forms** counts initially blank fields by category and control type during an extension fill. The first trusted change on a watched field counts as an edit or manual entry. An edit can be intentional. Replaced controls and forms filled entirely outside the extension may be missed.
+- **Applications** groups attempts, stops and recognized confirmations by site and extension version. The report ranks recurring issues by event count. Compare sample sizes before drawing conclusions. Repeated scans or attempts can count the same job more than once.
+
+Diagnostics start when you load this version. They store timestamps, versions, fixed categories and counts locally in IndexedDB. They exclude typed answers, labels, queries, listing URLs, job titles, employer names, résumés and page text. They never change ranking or submit applications. No data is sent to an AI service by this feature.
+
+The rolling cutoff applies to both counts and events. Cleanup runs on startup, during periodic application checks and when generating a report. **Clear diagnostics** resets this data immediately. Tracker history, the separate seven-day local search reports and downloaded files stay independent. Diagnostics are excluded from tracker backups.
+
 ## Review an application
 
 Save your résumé and answers under **Autofill profile**. Optional answers include current and expected annual CTC in LPA, notice period in days, experience in years, preferred location and portfolio URL.
@@ -167,7 +168,7 @@ The extension checks the URL, profile and PDF throughout each run. It verifies a
 
 Handle logins, CAPTCHA, screening questions and agreements yourself. Changed or repeated steps, unsupported controls, embedded forms and unrecognized redirects may require manual completion.
 
-In **Activity → Review application runs**, select the latest run, an earlier run or all runs. Each scheduled sync groups the jobs it opened. Manual and older attempts appear individually. The report updates as confirmations arrive and counts each reason for stopping.
+In **Activity → Review application runs**, select the latest run, an earlier run or all runs. Each scheduled sync groups the jobs it opened. Attempts without a batch ID appear individually. The report updates as confirmations arrive and counts each reason for stopping.
 
 Use **Copy diagnostic report** to share the report with your coding assistant. Ask it to identify recurring failures, add a synthetic regression test and preserve employer approvals and manual screening decisions. Reload the extension after a fix and compare the next run. If submission is uncertain, check the employer receipt before retrying.
 
@@ -175,7 +176,7 @@ Use **Copy diagnostic report** to share the report with your coding assistant. A
 
 ## Reopen a closed tab
 
-Click **Visit listing** beside the job or in its expanded **Application activity** entry. It opens the saved URL in a new tab. If the job has left **Queue**, look under **Needs review** or **All**. For an older entry containing only a requisition ID, choose **Add missing listing link** and save the employer’s HTTPS URL once.
+Click **Visit listing** beside the job or in its expanded **Application activity** entry. It opens the saved URL in a new tab. If the job has left **Queue**, look under **Needs review** or **All**. For an entry containing only a requisition ID, choose **Add missing listing link** and save the employer’s HTTPS URL once.
 
 ## Other ways to add jobs
 
@@ -251,7 +252,7 @@ If you are configuring the task yourself, have it update the same Library file e
 {"format":"job-apply-assistant/v1","batches":[]}
 ```
 
-Older shortlists remain valid. Optional public metadata includes numeric `experienceMin` and `experienceMax` in years, `salaryMinLpa` and `salaryMaxLpa` in annual INR lakhs, `salaryType` (disclosed, unlisted or inferred), `budgetUrl` and `budgetDate` for estimates, `requiredSkills` and `preferredSkills` as arrays, `workMode`, `postedDate` and `expiresOn`. Use YYYY-MM-DD dates. Never put applicant information in a feed.
+Optional public metadata includes numeric `experienceMin` and `experienceMax` in years, `salaryMinLpa` and `salaryMaxLpa` in annual INR lakhs, `salaryType` (disclosed, unlisted or inferred), `budgetUrl` and `budgetDate` for estimates, `requiredSkills` and `preferredSkills` as arrays, `workMode`, `postedDate` and `expiresOn`. Use YYYY-MM-DD dates. Never put applicant information in a feed.
 
 Each batch needs a unique `id`, a current ISO 8601 `publishedAt` timestamp with a time zone, and a `jobs` array of up to six entries. Each job needs `company`, `title`, and a verified HTTPS `url`. Include `location` and `requisition` when known. For an explicit invitation to apply by email, use its public source URL and add `"applicationMethod":"email"`. Keep up to 40 batches from the last seven days.
 

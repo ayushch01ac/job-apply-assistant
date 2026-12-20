@@ -604,6 +604,9 @@ test("a queued role becomes applied only after matching evidence from the correc
   const state=await chrome.storage.local.get(["searchReports","reviewLeads"]);
   assert.equal(state.searchReports[0].counts.review,1);
   assert.equal(state.reviewLeads[0].job.url,leadUrl);
+  assert.equal(state.searchReports[0].sources.find(s=>s.portal).newLeads,1);
+  await send({type:"scanSources"});
+  assert.equal((await chrome.storage.local.get("searchReports")).searchReports[0].sources.find(s=>s.portal).newLeads,0);
   const boardLead={site:"Fixture",job:{url:"https://example.org/board"}};
   await chrome.storage.local.set({reviewLeads:[...state.reviewLeads,boardLead]});
   await send({type:"savePortals",hosts:["www.linkedin.com","www.naukri.com"]});

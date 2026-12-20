@@ -1,4 +1,5 @@
-import {portals,selectedPortals} from "./portals.mjs";
+import {portals,selectedPortals,savedPortalHosts} from "./portals.mjs";
+import {portalQueries,searchUrl} from "./portal-search.mjs";
 import {request} from "./bridge.mjs";
 
 const labels={matched:"Board matches",review:"Review only",duplicate:"Duplicate",invalid:"Invalid",
@@ -17,11 +18,15 @@ export function portalStatus(site,report) {
   const source=report?.sources.find(s=>s.portal && s.name===site.name);
   if (!source) return "Waiting for a scan";
   if (source.error) return source.error;
-  return [source.total.toLocaleString()+" checked",(source.counts.review||0)+" for review",source.warning].filter(Boolean).join(" · ");
+  return [source.total.toLocaleString()+" checked",(source.counts.review||0)+" for review",source.newLeads!=null && source.newLeads+" new",source.warning].filter(Boolean).join(" · ");
 }
 
 export async function bindDiscovery({element,listingLink,run,show,renderBoardState}) {
-  const {portalHosts=[],reviewLeads=[],searchReports=[]}=await chrome.storage.local.get(["portalHosts","reviewLeads","searchReports"]);
+  const {portalHosts=[],reviewLeads=[],searchReports=[],autoPortals=false,searchPreferences={},discovery}=await chrome.storage.local.get(
+    ["portalHosts","reviewLeads","searchReports","autoPortals","searchPreferences","discovery"]);
+  const automatic=find("auto-portals");
+  automatic.checked=autoPortals;
+  let prefs=searchPreferences, terms=discovery?.terms, enabled=autoPortals;
   let latest, savedHosts=portalHosts;
   for (const button of find("source-nav").querySelectorAll("button")) {
     button.setAttribute("aria-controls","source-"+button.dataset.source);
@@ -65,16 +70,21 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
     const box=find("scan-sites");
     box.replaceChildren();
     if (!savedHosts.length) box.textContent="No sites selected. Employer boards can still run.";
+    find("portal-mode").textContent=!savedHosts.length ? "" : enabled ?
+      "Automatic searches on · No open tabs needed. Check Review for listing links." :
+      "Open tabs only · Choose sites to turn on automatic searches. Matches go to Review.";
+    const [query]=portalQueries(prefs,terms,0);
     for (const site of selectedPortals(savedHosts)) {
       const row=element("div","","portal-result");
       const link=element("a","Open jobs");
-      link.href="https://"+site.host+site.start;
+      link.href=searchUrl(site,query);
       link.target="_blank";
       link.rel="noopener noreferrer";
       link.setAttribute("aria-label","Open jobs on "+site.name);
       const source=latest?.sources.find(s=>s.portal && s.name===site.name);
       const message=element("span",portalStatus(site,latest),source?.error?"portal-issue":"muted");
-      row.append(element("strong",site.name),message,link);
+      row.append(element("strong",site.name),message);
+      if (!enabled || source?.error || source?.warning) row.append(link);
       box.append(row);
     }
   }
@@ -101,7 +111,7 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
       feedback.textContent="Checked "+state.done+" of "+state.total+" employer boards. Previous results remain below.";
     } else {
       progress.removeAttribute("value");
-      feedback.textContent="Checking open job tabs and employer boards…";
+      feedback.textContent="Checking selected job sites and employer boards…";
     }
   }
   const checks=portals.map(site=>{
@@ -114,7 +124,8 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
     find("portal-list").append(label);
     return check;
   });
-  function connections(hosts) {
+  function connections(values) {
+    const hosts=savedPortalHosts(values);
     savedHosts=hosts;
     find("portal-state").textContent=hosts.length ? "· "+hosts.length+" selected" : "· Off";
     for (const input of checks) input.checked=hosts.includes(input.value);
@@ -123,9 +134,9 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
     const hosts=checks.filter(c=>c.checked).map(c=>c.value);
     const origins=hosts.map(host=>"https://"+host+"/*");
     if (origins.length && !await chrome.permissions.request({origins})) throw Error("Site selection unchanged. Allow access to read search tabs.");
-    await request("savePortals",{hosts});
+    await request("savePortals",{hosts,auto:automatic.checked});
     showSource("overview");
-    show("Site selection saved. Open job results for each site, then search local sources.");
+    show("Site selection saved. Use Search local sources now or wait for the next scan.");
   });
   find("scan-sources").onclick=run(async()=>{
     find("message").hidden=true;
@@ -211,6 +222,12 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
       showProgress(changes.scanProgress.newValue);
     }
     if (area!=="local") return;
+    if (changes.autoPortals || changes.searchPreferences || changes.discovery) {
+      if (changes.autoPortals) automatic.checked=enabled=Boolean(changes.autoPortals.newValue);
+      if (changes.searchPreferences) prefs=changes.searchPreferences.newValue??{};
+      if (changes.discovery) terms=changes.discovery.newValue?.terms;
+      overview();
+    }
     if (changes.portalHosts) {
       connections(changes.portalHosts.newValue??[]);
       if (!changes.searchReports) overview();

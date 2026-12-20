@@ -28,8 +28,9 @@ class Select extends Input {
   set value(value) { super.value = value; }
 }
 
-function forms(fields = []) {
+function forms(fields = [],runtime) {
   const context = vm.createContext({
+    chrome:{runtime},queueMicrotask,
     document: {
       querySelectorAll: () => fields,
       querySelector: () => ({querySelectorAll: () => []})
@@ -225,6 +226,14 @@ test("an unfamiliar site's standard form submits its own answers and pauses befo
   assert.equal(submitStandard(profile).clicked, true);
   assert.equal(clicks, 1);
 
+  const hidden = new Input("Other email", {type:"email", getClientRects:()=>[],
+    getAttribute:key=>key==="pattern" ? "[a-z-]+" : null});
+  form.elements.push(hidden);
+  assert.equal(submitStandard(profile).code, "invalid_field_pattern");
+  assert.equal(fillStandard(profile, resume, true).submissionIssue.code, "invalid_field_pattern");
+  assert.equal(clicks, 1);
+  form.elements.pop();
+
   const privacy = "I consent to the processing of my personal data for this application in accordance with the privacy policy.";
   const consent = new Input(privacy, {type: "checkbox", required: true, checked: false, click() { this.checked = true; }});
   file.files = [];
@@ -316,4 +325,54 @@ test("role-specific years use exact interactive answers only and leave ambiguous
   const result=fillStep(profile,null,false,root,true);
   assert.deepEqual(fields.map(f=>f.value),["2","2","2","2","","6","","","4","1",""]);
   assert.ok(result.review.includes("Check saved screening answer"));
+});
+
+test("field diagnostics count only first trusted changes and omit typed values and labels", async()=>{
+  const messages=[];
+  const runtime={id:"fixture",sendMessage:async message=>messages.push(message)};
+  const field=label=>new Input(label,{
+    addEventListener(type,fn){this.listener=fn;},
+    removeEventListener(){delete this.listener;}
+  });
+  const first=field("First name"), empty=field("Unique question"), restricted=field("Gender");
+  forms([first,empty,restricted],runtime).fill(fixtureProfile,null,true);
+  await Promise.resolve();
+  assert.equal(restricted.listener,undefined);
+  first.listener({isTrusted:false});
+  assert.equal(messages.length,1);
+  first.listener({isTrusted:true});
+  assert.equal(first.listener,undefined);
+  empty.listener({isTrusted:true});
+  assert.equal(messages[1].items[0].outcome,"edited");
+  assert.equal(messages[2].items[0].outcome,"manual");
+  assert.doesNotMatch(JSON.stringify(messages),/Taylor|Unique|Gender|First name/);
+});
+
+test("Lever-style invalid email pattern permits autofill but skips native validation and flags review", async()=>{
+  const pattern="[a-zA-Z0-9.#$%&'*+\\/=?^_`{|}~][a-zA-Z0-9.!#$%&'*+\\/=?^_`{|}~-]*@[a-zA-Z0-9-]+";
+  assert.throws(()=>new RegExp(pattern,"v"),SyntaxError);
+  let reads=0;
+  const email=new Input("Email",{type:"email",required:true,addEventListener(){},
+    getAttribute:key=>key==="pattern"?pattern:null});
+  Object.defineProperty(email,"validity",{get(){reads++;throw new SyntaxError("bad pattern");}});
+  const root={getAttribute:()=>null,querySelectorAll:key=>key==="input, textarea, select"?[email]:[]};
+  const {fillStep}=forms([email],{id:"test",sendMessage:async()=>{}});
+  const result=fillStep({...fixtureProfile,email:"test@example.org"},null,false,root,true);
+  await Promise.resolve();
+  assert.equal(email.value,"test@example.org");
+  assert.deepEqual([...result.review],["email"]);
+  assert.equal(reads,0);
+  assert.equal(email.getAttribute("pattern"),pattern);
+  email.getAttribute=key=>key==="pattern"?".+@.+":null;
+  assert.deepEqual([...fillStep(fixtureProfile,null,false,root).review],["email"]);
+  assert.equal(reads,1);
+});
+
+test("well-formed patterns still respect native validation",()=>{
+  const email=new Input("Email",{type:"email",validity:{valid:false},getAttribute:key=>key==="pattern"?".+@.+":null});
+  const root={getAttribute:()=>null,querySelectorAll:key=>key==="input, textarea, select"?[email]:[]};
+  const {fillStep}=forms([email]);
+  assert.deepEqual([...fillStep(fixtureProfile,null,false,root).review],["email"]);
+  email.validity.valid=true;
+  assert.deepEqual([...fillStep(fixtureProfile,null,false,root).review],[]);
 });

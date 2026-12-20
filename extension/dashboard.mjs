@@ -1,3 +1,4 @@
+import {reasons} from "./diagnostics.mjs";
 import {bindDiscovery,showSource} from "./discovery-view.mjs";
 import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
 import {localPreferences,skillSet} from "./matching.mjs";
@@ -181,7 +182,9 @@ function dateLine(job) {
 }
 
 let toastTimeout;
-function offerUndo(result,message) {
+const reason=find("skip-reason");
+for (const [key,label] of Object.entries(reasons)) reason.append(new Option(label,key));
+function offerUndo(result,message,skipped=false) {
   if (!result.undo) return show(message);
   clearTimeout(toastTimeout);
   const toast=find("undo-toast");
@@ -189,6 +192,14 @@ function offerUndo(result,message) {
   toast.hidden=false;
   toastTimeout=setTimeout(()=>toast.hidden=true,12000);
   const token=result.undo;
+  reason.hidden=!skipped;
+  reason.value="";
+  reason.disabled=false;
+  reason.onchange=async()=>{
+    if (!reason.value) return;
+    reason.disabled=true;
+    await request("skipReason",{token,reason:reason.value}).catch(error=>show(error.message,true));
+  };
   find("undo").onclick=run(async()=>{
     toast.hidden=true;
     const {changed}=await request("undoArchive",{token});
@@ -258,7 +269,7 @@ function jobRow({job,fit}) {
     try {
       const result=await request("jobStatus",{jobId:job.id,status:value});
       setJobs(result.jobs);
-      offerUndo(result,job.company+" marked "+value.toLowerCase()+".");
+      offerUndo(result,job.company+" marked "+value.toLowerCase()+".",value==="Skipped");
     } finally { status.value=job.status; }
   }
   status.onchange=run(()=>change(status.value));
@@ -1014,6 +1025,8 @@ find("filters").addEventListener("click",event=>{
   render();
 });
 for (const stage of hiringStages) find("stage-filter").append(new Option(stage,stage));
+for (const control of ["stage-filter","job-query","bookmarks","job-sort","eligible"])
+  find(control).addEventListener("change",()=>request("filterUse",{control}).catch(()=>{}));
 find("stage-filter").onchange=()=>{
   if (find("stage-filter").value && filter!=="All") selectTab("Applied");
   find("filter-label").parentElement.open=false;
@@ -1048,7 +1061,7 @@ for (const [id,action] of [["shortlist","save"],["skip-many","Skipped"],["close-
     if (!ids.length) throw Error("Select one or more applications first.");
     if (action!=="save" && !confirm("Mark eligible queued and review jobs as "+action+"?")) return;
     const result=await request("bulk",{ids,action});
-    offerUndo(result,result.changed+" jobs updated.");
+    offerUndo(result,result.changed+" jobs updated.",action==="Skipped");
   });
 }
 find("limits").onsubmit=run(async event=>{
@@ -1125,6 +1138,23 @@ find("remove-resume").addEventListener("click", run(async () => {
   find("resume").value = "";
   show("Saved PDF removed.");
 }));
+find("generate-report").onclick=run(async()=>{
+  find("improvement").value=await request("diagnostics");
+  find("report-panel").hidden=false;
+});
+find("copy-report").onclick=run(async()=>{
+  await navigator.clipboard.writeText(find("improvement").value);
+  show("Improvement report copied.");
+});
+find("download-report").onclick=()=>downloadFile(find("improvement").value,"text/plain","improvement-report.txt");
+find("clear-report").onclick=run(async()=>{
+  if (!confirm("Delete local diagnostics? Your jobs and application history will stay. New activity will start a fresh report.")) return;
+  await request("clearDiagnostics");
+  find("improvement").value="";
+  find("report-panel").hidden=true;
+  show("Local diagnostics cleared.");
+});
+
 function downloadFile(data, contentType, name) {
   const url = URL.createObjectURL(new Blob([data], {type: contentType}));
   const link = element("a");

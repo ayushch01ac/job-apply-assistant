@@ -51,6 +51,17 @@
     <section data-view="analytics" hidden>
       <div class="section-heading"><h1>Analytics</h1><a href="#history">Review attempts</a></div>
       <div id="stats" class="metrics"></div>
+      <section class="card settings">
+        <h2>Improvement report</h2>
+        <p class="muted">Last 20 days on this browser. Compare search results, application stops and field edits by version. No answers or listing details are included.</p>
+        <button id="generate-report">Generate improvement report</button>
+        <button id="clear-report" class="secondary">Clear diagnostics</button>
+        <div id="report-panel" hidden>
+          <textarea id="improvement" rows="12" readonly aria-label="Local improvement report"></textarea>
+          <button id="copy-report" class="secondary">Copy report</button>
+          <button id="download-report" class="secondary">Download report</button>
+        </div>
+      </section>
       <section class="card settings"><h2>Results by source</h2><div id="source-results"></div></section>
       <section class="card settings"><h2>Application sites</h2><div id="portal-results"></div>
       <p class="muted">Interview rates use roles with an applied date. Fill rates use runs with field counts. Failures exclude steps waiting for review.</p></section>
@@ -109,7 +120,7 @@
           <button id="close-many" class="text-button">Archive selected</button>
         </div>
       </div>
-      <div id="undo-toast" role="status" hidden><span id="undo-label"></span> <button id="undo" class="secondary">Undo</button></div>
+      <div id="undo-toast" role="status" hidden><span id="undo-label"></span> <select id="skip-reason" aria-label="Optional skip reason" hidden><option value="">Reason (optional)</option></select> <button id="undo" class="secondary">Undo</button></div>
       <div id="jobs"></div>
       <button id="more" type="button" class="text-button" hidden>Show more</button>
     </section>
@@ -259,11 +270,11 @@
           <p id="board-status" role="status"></p>
           <div id="last-scan"></div>
           <div class="source-heading">
-            <h4>Signed-in tabs · last scan</h4>
+            <h4>Job sites · last scan</h4>
             <button id="choose-sites" type="button" class="text-button">Choose sites</button>
           </div>
           <div id="scan-sites"></div>
-          <p class="muted">Keep job results open in this browser. Profile pages and feeds don’t count. Portal leads go to Review.</p>
+          <p class="muted" id="portal-mode"></p>
         </div>
         <div class="source-panel">
           <div class="source-heading">
@@ -351,7 +362,7 @@
           </details>
         </div>
         <div class="source-panel">
-          <h3>Employer boards and signed-in tabs</h3>
+          <h3>Employer boards and job sites</h3>
           <p class="muted">Both sources use local matching at 12:30 PM and 6 PM. Pausing here stops both, and keeps assistant imports separate.</p>
           <details><summary>Choose employer boards</summary>
             <form id="boards"><label>Provider, board ID and company name
@@ -362,10 +373,12 @@
           </details>
           <button id="board-toggle" type="button" class="secondary" hidden></button>
           <details id="portal-settings">
-            <summary>Signed-in job tabs <span id="portal-state" class="muted"></span></summary>
-            <p>Open your searches in this browser and sign in where needed. Select sites to read loaded listing cards at each local search. Refresh those tabs for new results. No sign-in details, cookies or résumé text are transferred.</p>
+            <summary>Job sites <span id="portal-state" class="muted"></span></summary>
+            <p>Select sites to scan in this browser. Sign in where needed. Matching uses your saved criteria locally.</p>
             <form id="portals">
               <div class="portal-grid" id="portal-list"></div>
+              <label><input id="auto-portals" type="checkbox"> Open fresh searches automatically</label>
+              <p class="muted">On each local scan, open temporary background tabs using your role and location on the selected sites. Search terms may appear in browser history. Leave unchecked to scan only tabs you open.</p>
               <button type="submit">Save site selection</button>
             </form>
             <p class="muted">Up to five open search tabs per site and 100 cards per tab. Uncheck a site and save to stop reading it. Browser permissions for other features stay unchanged.</p>

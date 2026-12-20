@@ -2,10 +2,15 @@
 
 This project helps a user discover jobs from their résumé and through their existing assistant, review them in a Chromium extension, and track applications locally. Keep the core workflow usable with the user's existing ChatGPT Plus subscription and local tools. Prefer deterministic JavaScript for validation, matching, form handling, and tracking. Keep a pasted JSON batch usable when a desktop connector or scheduled feed is unavailable.
 
+## Improvement reviews
+
+For requests to improve the extension, review any available **Analytics → Generate improvement report** snapshot. Prioritize recurring failures, reproduce them with synthetic data and add regression tests. Compare version sample sizes and distinguish user edits from verified failures. Keep diagnostics local, category-only and limited to a rolling 20 days. Preserve tracker history separately.
+
 ## Find the relevant code
 
 | Task | Start here |
 | --- | --- |
+| Improvement reports, field signals and retention | `extension/diagnostics.mjs`, `extension/content.js`, `extension/worker.mjs` |
 | Job identity, deduplication, manual batch parsing, profile normalization | `extension/model.mjs` |
 | Local PDF extraction and recurring employer-board matching | `extension/local-search.mjs`, `extension/boards.mjs`, `extension/matching.mjs`, `extension/resume-text.mjs`, `extension/vendor/pdfjs/`, `extension/resume-discovery.mjs` |
 | Opt-in signed-in search tabs, local review leads and search reports | `extension/portals.mjs`, `extension/discovery-view.mjs`, `extension/local-search.mjs` |

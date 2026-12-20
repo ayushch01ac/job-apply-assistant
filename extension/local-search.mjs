@@ -1,13 +1,15 @@
+import {record,scanCounts} from "./diagnostics.mjs";
 import {getJobs,saveJobs} from "./tracker-store.mjs";
 import {assess,localPreferences,vocabulary} from "./matching.mjs";
 import {findResumeJobs,nextSearch,discoveryAlarm} from "./resume-discovery.mjs";
-import {readPortals} from "./portals.mjs";
+import {refreshPortals} from "./portal-search.mjs";
+import {readPortals,selectedPortals,savedPortalHosts} from "./portals.mjs";
 import {canonical,mergeJobs} from "./model.mjs";
 import {validateResume} from "./backup.mjs";
 
 const week=7*86400000;
-const configKeys=["searchRevision","boards","portalHosts","searchPreferences","discovery","setup","profile"];
-const snapshot=state=>JSON.stringify([state.searchRevision,state.boards,state.portalHosts,state.searchPreferences,state.profile?.employer]);
+const configKeys=["searchRevision","boards","portalHosts","autoPortals","searchPreferences","discovery","setup","profile"];
+const snapshot=state=>JSON.stringify([state.searchRevision,state.boards,state.portalHosts,state.autoPortals,state.searchPreferences,state.profile?.employer]);
 const active=state=>state.discovery?.enabled && state.discovery.terms?.length && state.setup?.complete;
 
 // Network requests must not hold up pause, receipt detection or application
@@ -44,10 +46,15 @@ export function localSearch({preferences,publicState,serial}) {
       await chrome.alarms.create(discoveryAlarm,{when:nextSearch()});
       const jobs=await getJobs();
       const searchPreferences=localPreferences(state.searchPreferences,jobs,state.profile?.employer);
-      const portals=await readPortals(state.portalHosts ?? [],controller.signal);
-      if (controller.signal.aborted) return;
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
-      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal,progress);
+      const hosts=savedPortalHosts(state.portalHosts);
+      const portals=await readPortals(hosts,controller.signal);
+      if (state.autoPortals && hosts.length)
+        await refreshPortals(selectedPortals(hosts),portals,searchPreferences,state.discovery.terms,signal);
+      if (controller.signal.aborted) return;
+      const {reviewLeads=[]}=await chrome.storage.local.get("reviewLeads");
+      const priorReview=new Set(reviewLeads.filter(row=>row.at>Date.now()-week).map(row=>canonical(row.job.url)));
+      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal,progress,priorReview);
       const committed=await serial(async()=>{
         const latest=await chrome.storage.local.get([...configKeys,"searchReports","reviewLeads"]);
         if (controller.signal.aborted || !active(latest) || snapshot(latest)!==snapshot(state) || (await preferences()).paused) return;
@@ -61,17 +68,24 @@ export function localSearch({preferences,publicState,serial}) {
         const known=new Set(batch.jobs.map(j=>canonical(j.url)));
         // Do not carry a previously seen review lead over a closure,
         // disqualifying pay update or a newly verified match.
+        const previous=new Set((latest.reviewLeads??[]).filter(row=>row.at>Date.now()-week).map(row=>canonical(row.job.url)));
+        for (const source of report.sources) if (source.portal) source.newLeads=0;
         const carry=(latest.reviewLeads??[]).filter(row=>!result.rechecked.has(canonical(row.job.url)));
         const reviewLeads=[...result.review.map(row=>({...row,at:report.at})),...carry]
-          .filter(({job,at})=>{
+          .filter(({job,at,site})=>{
             const key=canonical(job.url);
             if (!key || known.has(key) || at<Date.now()-week) return false;
+            const source=report.sources.find(s=>s.portal && s.name===site);
+            if (source && !previous.has(key)) source.newLeads++;
             known.add(key);
             return true;
           }).slice(0,100);
         const summary=report.failed===report.sources.length ? "All sources unavailable." :
           batch.added+" new matches · "+result.review.length+" for review · "+report.failed+" unavailable sources.";
         await chrome.storage.local.set({discovery:{...latest.discovery,status:new Date().toLocaleString()+" · "+summary},searchReports,reviewLeads});
+        await record("Local search",scanCounts(report));
+        for (const source of report.sources) if (source.portal && ["LinkedIn","Naukri"].includes(source.name))
+          await record(source.name,scanCounts({...source,added:source.newLeads,failed:Number(!!source.error)}));
         await alertMatches(batch.jobs.slice(before.length),searchPreferences,state.discovery.terms).catch(()=>{});
         return true;
       });

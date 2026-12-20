@@ -104,6 +104,35 @@
       && !field.closest("[inert], [aria-hidden='true']");
   }
 
+  // Chromium may log an error while evaluating validity even when the getter
+  // returns normally. Check pattern syntax first without changing the page.
+  function malformedPattern(field) {
+    const pattern = field.getAttribute?.("pattern");
+    if (!pattern || !["text", "email", "tel", "url", "search", "password"].includes(field.type)) return false;
+    try {
+      new RegExp(pattern, "v");
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  function needsValidationReview(field) {
+    try {
+      return malformedPattern(field) || field.validity?.valid === false;
+    } catch {
+      return true;
+    }
+  }
+
+  function verifiedForm(form) {
+    try {
+      return form.checkValidity();
+    } catch {
+      return false;
+    }
+  }
+
   function inputs(root = document) {
     return [...root.querySelectorAll("input, textarea, select")].filter(field =>
       visible(field) && !field.disabled && !field.readOnly);
@@ -231,6 +260,38 @@
       && !names.some(label => /cover|identity|degree|transcript|certificate|photo|passport/.test(label));
   }
 
+  // A trusted edit is a signal, never proof of a wrong answer. Observe only
+  // the first change on controls seen during this fill, without reading edits.
+  const observers=new WeakMap();
+  function countFields(items) {
+    try { globalThis.chrome?.runtime?.sendMessage({type:"fieldCounts",items})?.catch(()=>{}); }
+    catch { /* A reloaded extension must not interrupt the form. */ }
+  }
+  function observeFields(named) {
+    if (!globalThis.chrome?.runtime?.id) return;
+    const items=[];
+    for (const {field,key,candidates} of named) {
+      if (!field.addEventListener || candidates.some(label=>restricted.test(label))) continue;
+      if (observers.has(field)) field.removeEventListener("change",observers.get(field));
+      const control=field instanceof HTMLSelectElement?"select":field.getAttribute("role")==="combobox"?"combobox":
+        field.type==="textarea"?"textarea":"input";
+      const category={key:key||"unknown",control};
+      const filled=!!String(field.value).trim();
+      const outcome=filled?"filled":["combobox","select"].includes(control)?"selection":
+        !key?"unmapped":needsValidationReview(field)?"rejected":"empty";
+      items.push({...category,outcome});
+      const changed=event=>{
+        if (!event.isTrusted) return;
+        field.removeEventListener("change",changed);
+        observers.delete(field);
+        countFields([{...category,outcome:filled?"edited":"manual"}]);
+      };
+      observers.set(field,changed);
+      field.addEventListener("change",changed);
+    }
+    if (items.length) countFields(items);
+  }
+
   function fill(profile, resume, isApplicationPath = false, root = document) {
     const fields = inputs(root);
     if (fields.some(field => field.type === "password" || field.autocomplete === "one-time-code")) {
@@ -248,6 +309,7 @@
     if (!isApplicationPath && identityKeys.size < 2 && !availableControls().some(text => text === "application" || text === "apply for this job")) {
       return {blocked: "Open an employer application form before filling it.", code: "application_form_not_found"};
     }
+    const blanks=named.filter(({field})=>!String(field.value).trim());
     let filled = 0;
     const review = new Set();
     for (const {field, candidates, key} of named) {
@@ -282,6 +344,7 @@
         review.add(candidates[0] || "Unlabelled required field");
       }
     }
+    if (globalThis.chrome?.runtime?.id) queueMicrotask(()=>observeFields(blanks));
     const resumeFields = resume ? formResumeFields(root) : [];
     return {filled, ...(resume ? attachResume(resumeFields, resume) : {attached: false}), review: [...review].slice(0, 8)};
   }
@@ -405,7 +468,7 @@
       for (const label of answers) review.add(label);
     }
     for (const field of inputs(root)) {
-      if (field.validity?.valid === false || ((field.required || field.getAttribute("aria-required") === "true") &&
+      if (needsValidationReview(field) || ((field.required || field.getAttribute("aria-required") === "true") &&
           (field.type === "checkbox" ? !field.checked : !field.value))) review.add(labels(field)[0] || "Required answer");
     }
     return {...result, consentChecked, review: [...review].slice(0, 8)};
@@ -567,7 +630,7 @@
       }
       const key = keyFor(field, labels(field));
       const expected = key && dataFor(field, key, profile);
-      if (["checkbox", "radio", "password"].includes(field.type) || field.validity?.valid === false ||
+      if (["checkbox", "radio", "password"].includes(field.type) || needsValidationReview(field) ||
           field.getAttribute("aria-invalid") === "true" || !expected || String(field.value).trim() !== expected) {
         return stop("A selection, screening answer or existing value needs review.");
       }
@@ -650,6 +713,10 @@
     if (standard && verificationRequired(document)) return stopped("verification_required", "The page contains a verification step.");
     const uploads = standard ? formResumeFields(form) : [];
     if (standard && uploads.length !== 1) return stopped("other_document_required", "A single résumé field could not be verified.");
+    // checkValidity also visits offscreen and externally associated inputs.
+    if ([...form.elements].some(field => field.willValidate !== false && malformedPattern(field))) {
+      return stopped("invalid_field_pattern", "The site supplied an invalid validation rule. Review the form manually.");
+    }
     const visibleFormFields = [...form.elements].filter(field => !field.disabled && (visible(field) || uploads.includes(field)));
     const identity = new Set();
     const consent = allowConsent && resumeConsentField(form);
@@ -695,8 +762,8 @@
       return stopped("custom_input_required", "A required custom field needs review.");
     }
     if (!identity.has("email") || !(identity.has("fullName") || (identity.has("firstName") && identity.has("lastName"))) ||
-        !attached || (beforeAttachment ? visibleFormFields.some(field => field.type !== "file" && field.validity?.valid === false)
-          : !form.checkValidity())) return stopped("required_details_incomplete", "Check the contact fields, required answers, and attached résumé.");
+        !attached || (beforeAttachment ? visibleFormFields.some(field => field.type !== "file" && needsValidationReview(field))
+          : !verifiedForm(form))) return stopped("required_details_incomplete", "Check the contact fields, required answers, and attached résumé.");
     return null;
   }
 

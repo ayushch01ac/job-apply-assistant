@@ -1,7 +1,8 @@
+import {record,site,fieldCounts,runCounts,prune,undoReason,diagnostics,clearDiagnostics,reasons} from "./diagnostics.mjs";
 import {localSearch} from "./local-search.mjs";
 import {copies,saveCopies,getJobs,saveJobs,editJob} from "./tracker-store.mjs";
 import {limits,selectQueue,dueReminders,intervalMinutes} from "./queue.mjs";
-import {selectedPortals} from "./portals.mjs";
+import {selectedPortals,savedPortalHosts} from "./portals.mjs";
 import {boardsFrom} from "./boards.mjs";
 import {assess,localPreferences} from "./matching.mjs";
 import {isProviderChat, initialProvider, recurringSources, scheduledConversation} from "./schedule.mjs";
@@ -134,11 +135,13 @@ async function syncFeed() {
         await autoRunOnTab(tab.id, tab, await contextFor(tab.id));
       }
     }
+    await record("Imports",{syncs:1,added:batch.added,opened,"sync errors":Number(!!sourceError)});
     await savePreferences({health, lastSync: new Date().toISOString(), error: sourceError, skipped,
       ...(batch.added ? {lastImport: Date.now()} : {}), added: batch.added, opened});
     return {added: batch.added, opened, ...(sourceError ? {sourceError} : {}), ...(skipped.length ? {skipped} : {})};
   } catch (error) {
     for (const [key,record] of Object.entries(health)) record.fingerprint=settings.health?.[key]?.fingerprint;
+    await record("Imports",{"sync errors":1});
     await savePreferences({health, error: error.message});
     throw error;
   }
@@ -152,22 +155,27 @@ async function readScheduledFeed(id, onInvalid, onBatch) {
 }
 
 async function startRun(jobId, mode, stage, code, detail, changes = {}, batchId) {
-  let runId;
+  let runId,group;
   await editJob(jobId, job => {
+    group=site(job.url);
     const started = addRun(job, mode, {stage, state: "Running", code, detail}, undefined, batchId);
     runId = started.id;
     return {...started.change, ...changes, ...(changes.status && changes.status!==job.status ? {statusAt:Date.now()} : {})};
   });
+  await record(group,{["attempt "+mode]:1});
   return runId;
 }
 
 async function logRun(jobId, runId, stage, state, code, detail, fields, changes = {}) {
   if (!runId) return;
+  let group;
   await editJob(jobId, job => {
     if (!reviewable(job)) return null;
     const update = addEvent(job, runId, {stage, state, code, detail, fields});
+    if (update) group=site(job.url);
     return update && {...update, ...changes, ...(changes.status && changes.status!==job.status ? {statusAt:Date.now()} : {})};
   });
+  if (group) await record(group,runCounts(state,code));
 }
 
 async function pauseRun(jobId, runId, stage, code, detail, {fields, failed = false} = {}) {
@@ -389,6 +397,7 @@ async function changeStatus(jobId, status, evidence = "Manually recorded in the 
   }
   const after=jobs.map(item => item.id === jobId ? updated : item);
   await saveJobs(after,jobs);
+  await record(site(job.url),{["marked "+status]:1});
   return {...await publicState(),undo:rememberArchive(jobs,after)};
 }
 
@@ -414,6 +423,19 @@ async function changeState(message) {
       }
       return {...state, setup, searchPreferences: stored.searchPreferences};
     }
+    case "diagnostics": return diagnostics();
+    case "clearDiagnostics": return clearDiagnostics();
+    case "filterUse":
+      if (["job-query","bookmarks","eligible","stage-filter","job-sort"].includes(message.control))
+        await record("Tracker",{[message.control]:1});
+      return;
+    case "skipReason":
+      if (lastArchive && lastArchive.token===message.token && lastArchive.until>Date.now() &&
+          !lastArchive.reason && typeof message.reason==="string" && Object.hasOwn(reasons,message.reason)) {
+        lastArchive.reason=message.reason;
+        lastArchive.reasonId=await record("Tracker",{["skip "+message.reason]:lastArchive.rows.size});
+      }
+      return;
     case "jobs": return getJobs();
     case "limits": {
       const values=limits(message.values);
@@ -442,6 +464,8 @@ async function changeState(message) {
         return {...job,status,scheduled,evidence,milestones,statusAt:Date.now()};
       });
       await saveJobs(restored,jobs);
+      await undoReason(entry.reasonId,changed);
+      if (changed) await record("Tracker",{undo:changed});
       return {changed};
     }
     case "bulk": {
@@ -455,6 +479,7 @@ async function changeState(message) {
         return {...job,status:message.action,statusAt:Date.now(),scheduled:false};
       });
       await saveJobs(updated,jobs);
+      await record("Tracker",{["bulk "+message.action]:updated.filter((job,i)=>job!==jobs[i]).length});
       return {undo:rememberArchive(jobs,updated),changed:updated.filter((job,i)=>job!==jobs[i]).length};
     }
     case "bookmark":
@@ -488,8 +513,8 @@ async function changeState(message) {
       if (origins.length && !await chrome.permissions.contains({origins})) throw Error("Allow access to the selected job sites first.");
       cancelSearch();
       const {portalHosts=[],reviewLeads=[]}=await chrome.storage.local.get(["portalHosts","reviewLeads"]);
-      const removed=selectedPortals(portalHosts).filter(site=>!sites.includes(site));
-      const update={portalHosts:sites.map(s=>s.host)};
+      const removed=selectedPortals(savedPortalHosts(portalHosts)).filter(site=>!sites.includes(site));
+      const update={portalHosts:sites.map(s=>s.host),autoPortals:sites.length>0 && message.auto===true};
       if (removed.length) update.reviewLeads=reviewLeads.filter(row=>!removed.some(site=>site.name===row.site));
       await chrome.storage.local.set(update);
       await restoreSearchAlarm();
@@ -1206,6 +1231,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   serial(async () => {
+    if (message?.type==="fieldCounts" && sender.tab && sender.frameId===0 && webUrl(sender.url)?.protocol==="https:")
+      return record(site(sender.url),fieldCounts(message.items));
     if (["confirmed", "submissionAttempt", "submissionProblem"].includes(message?.type)) return recordEvidence(message, sender);
     if (!fromExtensionPage) throw new Error("This action belongs in the extension dashboard.");
     if (message.type === "popupState") return popupState(message.tabId);
@@ -1260,10 +1287,18 @@ if (chrome.alarms) {
   chrome.alarms.onAlarm.addListener(alarm => {
     if (alarm.name === discoveryAlarm) return runResumeSearch().catch(() => {});
     if (alarm.name === feedAlarm) serial(async()=>{await scheduleSync(); await syncFeed();}).catch(() => {});
-    if (alarm.name === reviewAlarm) serial(expireRuns).catch(() => {});
+    if (alarm.name === reviewAlarm) serial(async()=>{await prune(); await expireRuns();}).catch(() => {});
   });
+  async function migrateJobSites() {
+    const {portalHosts=[]}=await chrome.storage.local.get("portalHosts");
+    const hosts=savedPortalHosts(portalHosts);
+    if (hosts.length!==portalHosts.length)
+      await chrome.storage.local.set({portalHosts:hosts,...(!hosts.length && {autoPortals:false})});
+  }
   chrome.runtime.onStartup.addListener(() => {
     serial(async () => {
+      await prune();
+      await migrateJobSites();
       await restoreSearchAlarm();
       await scheduleReview();
       await expireRuns();
@@ -1278,6 +1313,8 @@ if (chrome.alarms) {
         const {profile} = await getState();
         await chrome.storage.local.set({profile, sync: await preferences()});
       }
+      await prune();
+      await migrateJobSites();
       await restoreSearchAlarm();
       await scheduleReview();
       await chrome.alarms.clear("scheduled-shortlist");
