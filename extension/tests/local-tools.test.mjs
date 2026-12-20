@@ -162,3 +162,28 @@ test("application views use their own clocks and preserve stored queue order",()
     assert.equal(sorted(status,"status")[0],first);
   }
 });
+
+test("Best fit sorts displayed scores ahead of queue priorities and puts unscored jobs last",()=>{
+  const jobs=[
+    {...sample,title:"Designer",company:"Preferred",location:"Gurgaon"},
+    {...sample,title:"Java Developer",location:"Gurgaon"},
+    {...sample,location:"Noida",expiresOn:"2020-01-01"}
+  ].map(job=>normalizeJob({...job,status:"Needs review"}));
+  const values={...prefs,locations:"Gurgaon, Noida",preferredCompanies:"Preferred"};
+  for (const filter of ["Needs review","All"]) {
+    const rows=visibleJobs(jobs,filter,"","fit",false,values,[]);
+    assert.deepEqual(rows.map(row=>row.job),[jobs[2],jobs[1],jobs[0]]);
+  }
+  const rows=visibleJobs([{...jobs[0],requiredSkills:["Rust"]},jobs[1],{...jobs[2],requiredSkills:["Java"]}],
+    "All","","fit",false,{weights:"100,0,0,0,0,0"},["Java"]);
+  assert.deepEqual(rows.map(row=>row.fit.score),[100,0,null]);
+});
+
+test("missing dates cannot outrank recorded dates even on newer imports",()=>{
+  const older={...sample,discoveredAt:1,postedDate:"2025-01-01",statusAt:2,appliedAt:3,
+    runs:[{events:[{at:"2025-01-02T00:00:00Z"}]}]};
+  const recent={...sample,discoveredAt:Date.parse("2026-01-01")};
+  for (const order of ["new","status","attempt","applied"]) {
+    assert.equal(visibleJobs([older,recent],"All","",order,false,prefs,[])[0].job,older,order);
+  }
+});

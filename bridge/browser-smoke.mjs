@@ -282,6 +282,24 @@ try {
   assert.equal(manual.status,"Needs review");
   assert.equal(manual.applicationMethod,"manual");
   assert.equal(manual.scheduled,false);
+  await page.evaluate(async()=>{
+    const {request}=await import("./bridge.mjs");
+    await request("saveSearchPreferences",{values:{role:"Engineer",weights:"0,100,0,0,0,0"}});
+    const batch=["Designer","Engineer"].map((title,i)=>({
+      company:"Sort fixture",title,location:"Town",url:"https://jobs.example.org/sort-"+i,
+      ...(i ? {expiresOn:"2020-01-01",postedDate:"2019-12-01"} : {})
+    }));
+    await request("importJobs",{batch:JSON.stringify(batch)});
+  });
+  await page.click('a[href="#applications"]');
+  await page.click('#filters [data-status="All"]');
+  await page.fill("#job-query","Sort fixture");
+  await page.selectOption("#job-sort","fit");
+  await page.waitForFunction(()=>document.querySelectorAll("#jobs .job-time").length===2);
+  const scores=await page.locator("#jobs summary").allTextContents();
+  assert.deepEqual(scores.filter(text=>text.includes("/100 fit")).map(parseFloat),[100,0]);
+  await page.selectOption("#job-sort","new");
+  assert.deepEqual(await page.locator("#jobs .job-time").allTextContents(),["Posted 2019-12-01","Posting date unknown"]);
   assert.deepEqual(errors,[]);
   console.log("Disposable browser checks passed.");
 } finally {

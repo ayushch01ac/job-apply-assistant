@@ -1,5 +1,5 @@
 import {portal,webUrl,todayLocal,statuses} from "./model.mjs";
-import {skillSet,assess,rank} from "./matching.mjs";
+import {skillSet,assess} from "./matching.mjs";
 import {readiness} from "./queue.mjs";
 
 export function analytics(jobs) {
@@ -67,10 +67,10 @@ export function appliedTime(job) {
 export function trackerTime(job,order) {
   const added=job.discoveredAt || 0;
   if (order==="added") return added;
-  if (order==="new") return Date.parse(job.postedDate) || added;
-  if (order==="status") return job.statusAt || added;
+  if (order==="new") return Date.parse(job.postedDate) || 0;
+  if (order==="status") return job.statusAt || 0;
   const attempt=Date.parse(latestEvent(job)?.at) || 0;
-  if (order==="attempt") return attempt || job.statusAt || added;
+  if (order==="attempt") return attempt;
   const applied=appliedTime(job) || Date.parse(job.appliedDate+"T00:00:00") || 0;
   if (order==="applied") return applied;
   return Math.max(added,attempt,applied,job.statusAt||0,job.rejectedAt||0,job.activityAt||0);
@@ -82,10 +82,10 @@ export function visibleJobs(jobs,filter,query,order,bookmarks,prefs,terms,stage=
     [job.company,job.title,job.location,job.requisition,job.source,...(job.requiredSkills??[]),...(job.preferredSkills??[])]
       .join(" ").toLowerCase().includes(query.trim().toLowerCase()))
     .map(job=>({job,fit:assess(job,prefs,known)}));
-  if (order==="fit") rows.sort(rank);
+  if (order==="fit") rows.sort((a,b)=>(b.fit.score ?? -1)-(a.fit.score ?? -1));
   else if (order!=="queue") {
     for (const row of rows) row.timestamp=trackerTime(row.job,order);
-    rows.reverse().sort((a,b)=>b.timestamp-a.timestamp);
+    rows.reverse().sort((a,b)=>b.timestamp-a.timestamp || (b.job.discoveredAt||0)-(a.job.discoveredAt||0));
   }
   return rows;
 }

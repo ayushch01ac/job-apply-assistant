@@ -164,13 +164,15 @@ function attemptInfo(job) {
 const timeLabel = new Intl.DateTimeFormat("en-IN", {dateStyle:"medium",timeStyle:"short"});
 const clock = new Intl.DateTimeFormat("en-IN", {timeStyle:"short"});
 function dateLine(job) {
-  const applied=inApplied(job) && filter!=="All";
-  const stamp=applied ? appliedTime(job) : trackerTime(job,filter==="All" ? "activity" :
-    job.status==="Queued" ? "added" : job.status==="Needs review" ? "attempt" : "status");
-  if (applied && !stamp) return job.appliedDate ? "Applied "+job.appliedDate : "";
+  const selected=find("job-sort").value;
+  const order=["fit","queue"].includes(selected) ? defaultSort[filter] : selected;
+  if (order==="new") return job.postedDate ? "Posted "+job.postedDate : "Posting date unknown";
+  const applied=order==="applied";
+  if (applied && !appliedTime(job)) return job.appliedDate ? "Applied "+job.appliedDate : "No application date";
+  const recorded=trackerTime(job,order);
+  const stamp=recorded || job.discoveredAt;
   if (!stamp || !Number.isFinite(+new Date(stamp))) return "";
-  const label=applied ? "Applied" : filter==="All" ? "Updated" : job.status==="Needs review" && latestEvent(job) ?
-    "Attempt" : job.status==="Queued" || !job.statusAt ? "Added" : job.status;
+  const label=!recorded ? "Added" : {added:"Added",attempt:"Attempt",status:"Status changed",activity:"Updated",applied:"Applied"}[order];
   const now=new Date(), yesterday=new Date(now);
   yesterday.setDate(now.getDate()-1);
   const date=new Date(stamp);
@@ -237,7 +239,7 @@ function jobRow({job,fit}) {
   const explanation=summary.textContent;
   summary.title=explanation;
   summary.after(element("p",explanation,"muted"));
-  summary.textContent=inApplied(job) ? "Details & follow-up" :
+  summary.textContent=inApplied(job) && find("job-sort").value!=="fit" ? "Details & follow-up" :
     (fit.score===null ? "Details" : fit.score+"/100 fit"+(fit.possible<50 ? " · Limited data" : ""));
   const event=latestEvent(job);
   const hint=job.status==="Needs review" ? (event?.state==="Awaiting confirmation" ? "Awaiting confirmation · Check before retrying" :
