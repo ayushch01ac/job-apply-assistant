@@ -22,7 +22,22 @@ try {
     args:["--disable-extensions-except="+extension,"--load-extension="+extension]
   });
   context.setDefaultTimeout(10000);
-  await context.route("https://**/*",route=>route.fulfill({contentType:"text/html",body:"<main>Fixture</main>"}));
+  // Register a single handler before creating any tabs. Delay the response
+  // in Node so rendering doesn't depend on timers in a hidden Chromium tab.
+  const searchPages=[];
+  await context.route("https://**/*",async route=>{
+    const request=route.request();
+    const target=new URL(request.url());
+    if (request.isNavigationRequest() && target.origin==="https://www.linkedin.com" &&
+        target.pathname==="/jobs/search/" && target.searchParams.get("keywords")==="Developer") {
+      searchPages.push(target.searchParams.get("start") ?? "0");
+      await new Promise(resolve=>setTimeout(resolve,650));
+      return route.fulfill({contentType:"text/html",body:`<!doctype html><body>
+        <article class="job-card-container"><a href="/jobs/view/98765/">Backend Engineer</a>
+        <div class="artdeco-entity-lockup__subtitle">Sample</div></article></body>`});
+    }
+    return route.fulfill({contentType:"text/html",body:"<main>Fixture</main>"});
+  });
   const worker=context.serviceWorkers()[0] ?? await context.waitForEvent("serviceworker");
   const base=worker.url().replace(/worker\.mjs$/,"");
   const page=await context.newPage();
@@ -240,17 +255,20 @@ try {
   await page.waitForFunction(()=>document.querySelector("#portal-state").textContent.includes("1 selected"));
   await page.waitForSelector("#source-overview");
   await page.waitForFunction(()=>document.querySelector("#portal-mode").textContent.includes("Automatic searches on"));
-  await context.route("https://www.linkedin.com/jobs/search/**",route=>route.fulfill({contentType:"text/html",
-    body:'<script>setTimeout(()=>document.body.innerHTML=\`<article class="job-card-container"><a href="/jobs/view/98765/">Backend Engineer</a><div data-company>Sample</div></article>\`,650)</script><body></body>'}));
+  await page.bringToFront();
   const fresh=await page.evaluate(async()=>{
     const {refreshPortals}=await import("./portal-search.mjs");
     const {portals}=await import("./portals.mjs");
     const results=[{rows:[]}];
     await refreshPortals([portals[0]],results,{role:"Developer",locations:"Sample City"},[],new AbortController().signal);
-    return results[0].rows.map(r=>r.absolute_url);
+    const {rows,searches,error,warning}=results[0];
+    return {links:rows.map(r=>r.absolute_url),searches,issue:error||warning};
   });
-  assert.deepEqual(fresh,["https://www.linkedin.com/jobs/view/98765/"]);
-  assert.equal(context.pages().filter(p=>p.url().includes("linkedin.com")).length,1);
+  const scanInfo=JSON.stringify({searchPages,searches:fresh.searches,issue:fresh.issue});
+  assert.deepEqual(searchPages,["0","25"],"Expected both mock LinkedIn navigations: "+scanInfo);
+  assert.equal(fresh.searches,2,"Expected readable cards on both pages: "+scanInfo);
+  assert.deepEqual(fresh.links,["https://www.linkedin.com/jobs/view/98765/"]);
+  await page.waitForFunction(async()=> (await chrome.tabs.query({url:"https://www.linkedin.com/*"})).length===1);
   assert.ok(!jobsTab.isClosed());
   await page.evaluate(async()=>{
     const {readPortals}=await import("./portals.mjs");

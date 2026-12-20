@@ -147,3 +147,42 @@ test("LinkedIn button results require a posting ID or a verified selected detail
   card.closest=()=>({dataset:{jobId:"789"}});
   assert.equal(visibleListings(href,site)[0].id,"789");
 });
+
+test("fresh LinkedIn searches read delayed cards on both pages, deduplicate and preserve open results",async t=>{
+  const [site]=portals, starts=[],removed=[];
+  const tabs=new Map([[1,{id:1,url:"https://www.linkedin.com/jobs/search/?keywords=fixture"}]]);
+  const original={chrome:globalThis.chrome,document:globalThis.document,location:globalThis.location};
+  t.after(()=>Object.assign(globalThis,original));
+  t.mock.method(globalThis,"setTimeout",fn=>queueMicrotask(fn));
+  globalThis.chrome={permissions:{contains:async()=>true},tabs:{
+    onActivated:{addListener(){},removeListener(){}},
+    create:async({url,active})=>{
+      const id=starts.length+2;
+      starts.push(new URL(url).searchParams.get("start")??"0");
+      tabs.set(id,{id,active,pendingUrl:url});
+      return {id};
+    },
+    get:async id=>{
+      const tab=tabs.get(id);
+      if (!tab.pendingUrl) return tab;
+      tabs.set(id,{id,active:tab.active,status:"complete",url:tab.pendingUrl});
+      return tab;
+    },
+    remove:async id=>{removed.push(id);tabs.delete(id);}
+  },scripting:{executeScript:async({target,func,args})=>{
+    globalThis.location=new URL(tabs.get(target.tabId).url);
+    const card={querySelector:selector=>selector.includes(".artdeco-entity-lockup__subtitle")?{innerText:"Sample"}:null,
+      innerText:"Backend Engineer\nSample",scrollIntoView(){}};
+    const link={href:location.origin+"/jobs/view/98765/",getClientRects:()=>[{}],closest:()=>card,
+      querySelector:()=>null,innerText:"Backend Engineer"};
+    globalThis.document={visibilityState:"hidden",querySelectorAll:()=>[link]};
+    return [{result:func(...args)}];
+  }}};
+  const results=[{rows:[]}];
+  await refreshPortals([site],results,{role:"Developer",locations:"Sample City"},[],new AbortController().signal);
+  assert.deepEqual(starts,["0","25"]);
+  assert.equal(results[0].searches,2);
+  assert.deepEqual(results[0].rows.map(r=>r.absolute_url),["https://www.linkedin.com/jobs/view/98765/"]);
+  assert.deepEqual(removed,[2,3]);
+  assert.deepEqual([...tabs.keys()],[1]);
+});
