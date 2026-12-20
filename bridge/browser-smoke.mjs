@@ -179,7 +179,9 @@ try {
   await page.waitForSelector("#stats .metric");
   const fixture=await context.newPage();
   await fixture.goto(listing);
-  await fixture.setContent('<form><input type="email"><input aria-label="City"><input aria-label="Test field"></form>');
+  // Use a unique label so ordinary report recommendations cannot match it.
+  const privateLabel="canary unmapped q7x42";
+  await fixture.setContent(`<form><input type="email"><input aria-label="City"><input aria-label="${privateLabel}"></form>`);
   await page.evaluate(async url=>{
     const [tab]=await chrome.tabs.query({url});
     const target={tabId:tab.id};
@@ -200,7 +202,9 @@ try {
   assert.match(summary,/marked Interview 1/);
   assert.match(summary,/field edited email input 1/);
   assert.match(summary,/field manual city input 1/);
-  assert.doesNotMatch(summary,/example|Fixture|Town|Synthetic note|Test field|skip salary/);
+  assert.match(summary,/field unmapped unknown input 1/);
+  assert.ok(!summary.toLowerCase().includes(privateLabel),"Report exposed the unmapped field label");
+  assert.doesNotMatch(summary,/example|Fixture|Town|Synthetic note|skip salary/i);
   page.once("dialog",dialog=>dialog.accept());
   await page.click("#clear-report");
   await page.waitForSelector("#improvement",{state:"hidden"});
