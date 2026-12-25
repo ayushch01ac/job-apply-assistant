@@ -1,4 +1,4 @@
-import {record,site,fieldCounts,runCounts,prune,undoReason,diagnostics,clearDiagnostics,reasons} from "./diagnostics.mjs";
+import {record,site,jobSitePage,actionCounts,fieldCounts,runCounts,prune,undoReason,diagnostics,clearDiagnostics,reasons} from "./diagnostics.mjs";
 import {localSearch} from "./local-search.mjs";
 import {copies,saveCopies,getJobs,saveJobs,editJob} from "./tracker-store.mjs";
 import {limits,selectQueue,dueReminders,intervalMinutes} from "./queue.mjs";
@@ -189,6 +189,8 @@ async function openJob(job, active, runId) {
   if (!url || !reviewable(job)) throw new Error("This role needs a queue or review status and an Apply link.");
   const tab = await chrome.tabs.create({url: url.href, active});
   await saveContext(tab.id, {jobId: job.id, runId, autoOpened: !active});
+  if (job.applicationMethod!=="email")
+    await rememberRoute(tab.id,active?"Tracker":"Daily run",site(job.url)).catch(()=>{});
   return tab;
 }
 
@@ -412,6 +414,9 @@ async function saveContext(tabId, value) {
 
 async function changeState(message) {
   switch (message.type) {
+    case "refreshObservers":
+      await refreshObservers();
+      return {};
     case "state": {
       const state = await publicState();
       const stored = await chrome.storage.local.get(["setup", "searchPreferences"]);
@@ -423,8 +428,10 @@ async function changeState(message) {
       }
       return {...state, setup, searchPreferences: stored.searchPreferences};
     }
-    case "diagnostics": return diagnostics();
-    case "clearDiagnostics": return clearDiagnostics();
+    case "diagnostics": return diagnostics(await getJobs());
+    case "clearDiagnostics":
+      await chrome.storage.local.set({diagnosticReset:Date.now()});
+      return clearDiagnostics();
     case "filterUse":
       if (["job-query","bookmarks","eligible","stage-filter","job-sort"].includes(message.control))
         await record("Tracker",{[message.control]:1});
@@ -664,7 +671,10 @@ async function changeState(message) {
       await savePreferences({paused});
       await scheduleSync();
       if (paused) await chrome.alarms.clear(discoveryAlarm);
-      else await restoreSearchAlarm();
+      else {
+        await restoreSearchAlarm();
+        await refreshObservers();
+      }
       return {paused};
     }
     case "saveSetup": {
@@ -791,7 +801,8 @@ async function changeState(message) {
       for (const [key, context] of Object.entries(savedTabs)) {
         if (!key.startsWith("application:") || context.jobId !== job?.id) continue;
         try {
-          await chrome.tabs.update(Number(key.split(":")[1]), {active: true});
+          const tab=await chrome.tabs.update(Number(key.split(":")[1]), {active: true});
+          if (tab) await observeApplicationTab(tab.id,tab,context).catch(()=>{});
           return {};
         } catch {
           await chrome.storage.session.remove(key);
@@ -1231,8 +1242,32 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     return true;
   }
   serial(async () => {
-    if (message?.type==="fieldCounts" && sender.tab && sender.frameId===0 && webUrl(sender.url)?.protocol==="https:")
-      return record(site(sender.url),fieldCounts(message.items));
+    if (["fieldCounts","applicationAction"].includes(message?.type) && sender.tab && sender.frameId===0 && webUrl(sender.url)?.protocol==="https:") {
+      if ((await preferences()).paused) return;
+      const source=["Tracker","Daily run","Job site"].includes(message.source)?message.source:"Fill";
+      const counts=message.type==="fieldCounts"?fieldCounts(message.items):actionCounts(message.name);
+      if (!Object.keys(counts).length) return;
+      let route=await routeFor(sender.tab.id);
+      // A daily tab can sit untouched for hours before the first action.
+      // Reestablish only the original listing or a recognized job page.
+      if (!route && source!=="Fill") {
+        const watch=await contextFor(sender.tab.id);
+        const job=watch?.jobId && (await getJobs()).find(item=>item.id===watch.jobId);
+        if ((source==="Job site" && jobSitePage(sender.url)) ||
+            (reviewable(job) && flowDestination(job,webUrl(sender.url)) &&
+             source===(watch.autoOpened?"Daily run":"Tracker")))
+          route={source,start:site(sender.url)};
+      }
+      if (source!=="Fill" && route?.source!==source) return;
+      const destination=site(sender.url);
+      let group=destination+" · "+source;
+      if (route && route.source===source) {
+        if (!await chrome.permissions.contains({origins:[webUrl(sender.url).origin+"/*"]})) return;
+        if (route.via) group+=" · "+route.via+" from "+route.start;
+        await rememberRoute(sender.tab.id,source,route.start,route.via);
+      }
+      return record(group,counts);
+    }
     if (["confirmed", "submissionAttempt", "submissionProblem"].includes(message?.type)) return recordEvidence(message, sender);
     if (!fromExtensionPage) throw new Error("This action belongs in the extension dashboard.");
     if (message.type === "popupState") return popupState(message.tabId);
@@ -1243,10 +1278,91 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
   return true;
 });
 
+// Session-only attribution. Never copy job IDs, watch tokens, permissions or
+// automation state into a redirected tab. No browsing URLs are stored here.
+const routeKey=id=>"observation:"+id;
+const routeLifetime=30*60_000;
+async function routeFor(id) {
+  const key=routeKey(id);
+  const route=(await chrome.storage.session.get(key))[key];
+  if (route?.until>Date.now()) return route;
+  if (route) await chrome.storage.session.remove(key);
+}
+
+async function rememberRoute(id,source,start,via="",until=Date.now()+routeLifetime) {
+  await chrome.storage.session.set({[routeKey(id)]:{source,start,via,until}});
+}
+
+function inheritRoute(parentId,id) {
+  if (!Number.isInteger(parentId) || parentId<0 || parentId===id) return;
+  serial(async()=>{
+    const route=await routeFor(parentId);
+    if (!route || (await preferences()).paused || await contextFor(id)) return;
+    const existing=await routeFor(id);
+    if (existing?.via==="new tab") return;
+    await rememberRoute(id,route.source,route.start,"new tab",route.until);
+    const tab=await chrome.tabs.get(id);
+    if (tab?.status==="complete") await observeApplicationTab(id,tab,null);
+  }).catch(()=>{});
+}
+chrome.tabs.onCreated?.addListener(tab=>inheritRoute(tab.openerTabId,tab.id));
+// Some target=_blank links omit openerTabId. The optional navigation event
+// supplies the browser's source tab without correlating tabs by timing.
+function registerTargets() {
+  const event=chrome.webNavigation?.onCreatedNavigationTarget;
+  if (event && !event.hasListener(createdTarget)) event.addListener(createdTarget);
+}
+function createdTarget({sourceTabId,tabId}) { inheritRoute(sourceTabId,tabId); }
+registerTargets();
+chrome.permissions.onAdded?.addListener(registerTargets);
+
+async function observeApplicationTab(tabId,tab,watch,navigated=false) {
+  const url=webUrl(tab.url);
+  if (!url) return;
+  const direct=jobSitePage(url.href);
+  let route=await routeFor(tabId);
+  if (!direct && !watch?.jobId && !route) return;
+  if ((await preferences()).paused || !(await chrome.storage.local.get("setup")).setup?.complete ||
+      !await chrome.permissions.contains({origins:[url.origin+"/*"]})) return;
+  let matched=false;
+  if (watch?.jobId) {
+    const job=(await getJobs()).find(item=>item.id===watch.jobId);
+    matched=reviewable(job) && job.applicationMethod!=="email" && flowDestination(job,url);
+    if (matched && (!route || route.source==="Job site"))
+      route={source:watch.autoOpened?"Daily run":"Tracker",start:site(job.url)};
+  }
+  if (!route && direct) {
+    route={source:"Job site",start:site(url.href)};
+    navigated=false;
+  }
+  if (!route) return;
+  const via=route.via || (!matched && (navigated || !direct || route.start!==site(url.href)) ? "same tab" : "");
+  const target={tabId};
+  await chrome.scripting.executeScript({target,files:["content.js"]});
+  await chrome.scripting.executeScript({target,func:(expected,source,formOnly)=>{
+    if (location.href===expected) globalThis.jobApplyForms.observeActions(source,formOnly);
+  },args:[url.href,route.source,!matched && !direct]});
+  await rememberRoute(tabId,route.source,route.start,via,route.until);
+}
+
+async function refreshObservers() {
+  for (const tab of await chrome.tabs.query({})) {
+    if (tab.url) await observeApplicationTab(tab.id,tab,await contextFor(tab.id)).catch(()=>{});
+  }
+}
+
 chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
-  if (change.status !== "complete") return;
+  if (change.status !== "complete" && !change.url) return;
   serial(async () => {
     const watch = await contextFor(tabId);
+    if (change.url && tab.status==="loading" && jobSitePage(change.url) && !watch &&
+        !await routeFor(tabId) && !(await preferences()).paused &&
+        (await chrome.storage.local.get("setup")).setup?.complete &&
+        await chrome.permissions.contains({origins:[webUrl(change.url).origin+"/*"]}))
+      await rememberRoute(tabId,"Job site",site(change.url)).catch(()=>{});
+    if (change.status==="complete" || tab.status==="complete")
+      await observeApplicationTab(tabId,tab,watch,Boolean(change.url)).catch(()=>{});
+    if (change.status!=="complete") return;
     if (!watch) return;
     try {
       if (watch.token && webUrl(tab.url)?.origin === watch.origin) {
@@ -1266,6 +1382,7 @@ chrome.tabs.onUpdated.addListener((tabId, change, tab) => {
 
 chrome.tabs.onRemoved.addListener(tabId => {
   serial(async () => {
+    await chrome.storage.session.remove(routeKey(tabId)).catch(()=>{});
     const context = await contextFor(tabId);
     if (context?.runId) {
       const jobs = await getJobs();

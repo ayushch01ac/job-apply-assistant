@@ -4,7 +4,7 @@ This project helps a user discover jobs from their résumé and through their ex
 
 ## Improvement reviews
 
-For requests to improve the extension, review any available **Analytics → Generate improvement report** snapshot. Prioritize recurring failures, reproduce them with synthetic data and add regression tests. Compare version sample sizes and distinguish user edits from verified failures. Keep diagnostics local, category-only and limited to a rolling 20 days. Preserve tracker history separately.
+For requests to improve the extension, review any available **Analytics → Download improvement report** snapshot. Prioritize recurring failures, reproduce them with synthetic data and add regression tests. Compare version sample sizes and distinguish user edits from verified failures. Keep diagnostics local, category-only and limited to a rolling 20 days. Preserve tracker history separately.
 
 ## Find the relevant code
 

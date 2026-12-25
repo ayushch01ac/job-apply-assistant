@@ -1,6 +1,6 @@
 import {applicationActivity,lastEvent,methodOf,stages,reviewGroups,reviewText} from "./runs.mjs";
 
-export function activityView({getJobs,element,find,listingLink,openJob,run,show,timeLabel}) {
+export function activityView({getJobs,element,find,listingLink,openJob,run,timeLabel}) {
   function attemptRow(attempt, expanded) {
     const last = lastEvent(attempt);
     const isAutomatic = last.state === "Confirmed" && methodOf(attempt) === "Automatic";
@@ -67,16 +67,10 @@ export function activityView({getJobs,element,find,listingLink,openJob,run,show,
     const group = groups.find(item => item.key === scope.value) ?? groups[0];
     const entries = scope.value === "all" ? groups.flatMap(item => item.entries) : group?.entries ?? [];
     find("review-report").textContent = entries.length ? reviewText(entries) : "No application attempt has been recorded yet.";
-    find("copy-review").disabled = !entries.length;
   }
 
   find("review-scope").addEventListener("change", renderReview);
   find("run-review").addEventListener("toggle", renderReview);
-  find("copy-review").addEventListener("click", run(async () => {
-    await navigator.clipboard.writeText(find("review-report").textContent);
-    show("Diagnostic report copied.");
-  }));
-
   function renderActivity() {
     renderReview();
     const container = find("activity");

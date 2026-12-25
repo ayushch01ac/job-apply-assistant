@@ -1,4 +1,4 @@
-# Job Apply Assistant · 1.8.0
+# Job Apply Assistant · 1.9.0
 
 Schedule a job search with ChatGPT or Claude, review matches in Chrome or Brave, and track applications locally.
 
@@ -138,10 +138,14 @@ In **Applications**, expand a queued role by clicking its fit score or details. 
 
 ## Improvement report
 
-In **Analytics → Generate improvement report**, review the last 20 days of local diagnostics. Use **Copy report** or **Download report** to share a snapshot with your coding assistant when planning fixes. Generate it before the earliest events expire if you want the full first window.
+Use **Analytics → Download improvement report** once to preview and download `improvement-report.txt`. It combines 20 days of local diagnostics with aggregate tracker outcomes for roles discovered during the window. Share this single file with your coding assistant. Generate it before the earliest events expire if you want the full first window.
 
 - **Search and review** counts local matches, exclusions, unavailable sources, imports and filter use. After you skip one or more jobs, choose an optional reason beside **Undo**. It applies to all jobs skipped in that action. Undo removes the reason for restored jobs.
-- **Forms** counts initially blank fields by category and control type during an extension fill. The first trusted change on a watched field counts as an edit or manual entry. An edit can be intentional. Replaced controls and forms filled entirely outside the extension may be missed.
+- **Forms** counts initially blank fields by category and control type during an extension fill. The first trusted change on a watched field counts as an edit or manual entry. An edit can be intentional. Other controls, including newly rendered fields, count first changes under **changed** and further changes under **revised**. Invalid field events can come from browser validation checks.
+- **User actions** includes recognized Apply, Next, Back, Review, Upload, Submit, Save, Edit, Add, Remove and Cancel clicks, other form buttons, file drops and résumé or other file selections. A selection does not prove upload success. A Submit click may also appear in the attempt history. These counts never confirm submission.
+- **Application tracking access** in Analytics shows browser permissions. **Tracker** covers Apply manually, Open and Review. **Daily run** covers automatically opened tabs. **Job site** covers direct visits to supported job pages on LinkedIn, Naukri, Workday, Keka, Greenhouse, Lever, Ashby and SmartRecruiters. **Fill** covers explicit fills without an existing observer.
+- Grant site access when opening a role or use **Allow supported job sites** for direct visits. For unattended access to other employers, **Allow HTTPS redirects and new tabs** grants broad HTTPS access and optional navigation access for links that hide the opening tab. This does not turn on autofill, uploads or submission. Pause suspends action counting. Revoke permissions through browser extension settings.
+- Tracking follows same-tab redirects and browser-linked new tabs, including multiple hops. Actions on unfamiliar redirected sites require a recognized application form. The report groups these by starting site category, entry method, same tab or new tab, and destination category. Temporary tab associations expire after 30 minutes of inactivity or tab closure. They never transfer approval, autofill, tracker status or submission authority. Embedded forms, unlinked tabs, custom widgets and pages without permission may be missed. Sites without a recognized portal are grouped under **Other**.
 - **Applications** groups attempts, stops and recognized confirmations by site and extension version. The report ranks recurring issues by event count. Compare sample sizes before drawing conclusions. Repeated scans or attempts can count the same job more than once.
 
 Diagnostics start when you load this version. They store timestamps, versions, fixed categories and counts locally in IndexedDB. They exclude typed answers, labels, queries, listing URLs, job titles, employer names, résumés and page text. They never change ranking or submit applications. No data is sent to an AI service by this feature.
@@ -170,7 +174,7 @@ Handle logins, CAPTCHA, screening questions and agreements yourself. Changed or 
 
 In **Activity → Review application runs**, select the latest run, an earlier run or all runs. Each scheduled sync groups the jobs it opened. Attempts without a batch ID appear individually. The report updates as confirmations arrive and counts each reason for stopping.
 
-Use **Copy diagnostic report** to share the report with your coding assistant. Ask it to identify recurring failures, add a synthetic regression test and preserve employer approvals and manual screening decisions. Reload the extension after a fix and compare the next run. If submission is uncertain, check the employer receipt before retrying.
+Keep the detailed run history local. Share the combined file from **Analytics → Download improvement report** with your coding assistant. Ask it to identify recurring failures, add a synthetic regression test and preserve employer approvals and manual screening decisions. Reload the extension after a fix and compare the next run. If submission is uncertain, check the employer receipt before retrying.
 
 </details>
 

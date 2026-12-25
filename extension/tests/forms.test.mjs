@@ -376,3 +376,53 @@ test("well-formed patterns still respect native validation",()=>{
   email.validity.valid=true;
   assert.deepEqual([...fillStep(fixtureProfile,null,false,root).review],[]);
 });
+
+test("manual application events are scoped, trusted and category-only on newly rendered controls",()=>{
+  const listeners={}, messages=[];
+  const location={href:"https://jobs.example.org/apply",pathname:"/apply"};
+  const resume=new Input("Resume",{type:"file",files:[{name:"private.pdf"}]});
+  const city=new Input("City",{savedValue:"private answer"});
+  const restricted=new Input("Gender");
+  const controls=[resume,city,restricted];
+  for (const field of controls) field.matches=()=>true;
+  const button=new Input("",{innerText:"Next"});
+  button.closest=selector=>selector.startsWith("button")?button:null;
+  const root=new Input("",{
+    id:"application",contains:node=>controls.includes(node)||node===button,
+    querySelector:()=>null,
+    querySelectorAll:selector=>selector==="form"?[root]:selector==="input[type=file]"?[resume]:
+      selector==="input, textarea, select"?controls:[]
+  });
+  const context=vm.createContext({
+    location,chrome:{runtime:{id:"fixture",sendMessage:async message=>messages.push(message)}},
+    document:{querySelectorAll:()=>[],querySelector:()=>root,
+      addEventListener(type,fn){assert.ok(!listeners[type]);listeners[type]=fn;}},
+    getComputedStyle:()=>({visibility:"visible"}),HTMLInputElement:Input,HTMLSelectElement:Select
+  });
+  vm.runInContext(source,context);
+  context.jobApplyForms.observeActions();
+  context.jobApplyForms.observeActions();
+  listeners.click({target:button,isTrusted:false});
+  listeners.click({target:button,isTrusted:true});
+  for (const target of [resume,city,city,restricted,new Input("City",{matches:()=>true})])
+    listeners.change({target,isTrusted:true});
+  listeners.drop({target:resume,isTrusted:true,dataTransfer:{files:resume.files}});
+  listeners.invalid({target:city,isTrusted:true});
+  button.innerText="Add experience";
+  listeners.click({target:button,isTrusted:true});
+  location.href+="/another-job";
+  listeners.click({target:button,isTrusted:true});
+  context.jobApplyForms.observeActions("Job site");
+  listeners.click({target:button,isTrusted:true});
+  assert.equal(messages.pop().source,"Job site");
+  assert.ok(messages.every(message=>message.source==="Fill"));
+  assert.deepEqual(JSON.parse(JSON.stringify(messages.map(({source,...rest})=>rest))),[
+    {type:"applicationAction",name:"next"},
+    {type:"applicationAction",name:"resumeSelected"},
+    {type:"fieldCounts",items:[{key:"city",control:"input",outcome:"changed"}]},
+    {type:"fieldCounts",items:[{key:"city",control:"input",outcome:"revised"}]},
+    {type:"applicationAction",name:"fileDropped"},
+    {type:"applicationAction",name:"invalid"},
+    {type:"applicationAction",name:"add"}
+  ]);
+});

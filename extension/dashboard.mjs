@@ -1,4 +1,4 @@
-import {reasons} from "./diagnostics.mjs";
+import {reasons,jobSiteOrigins} from "./diagnostics.mjs";
 import {bindDiscovery,showSource} from "./discovery-view.mjs";
 import {roleGuides, matchingGuides, appendTerms, addAnswer} from "./roles.mjs";
 import {localPreferences,skillSet} from "./matching.mjs";
@@ -76,7 +76,14 @@ function run(action) {
 }
 
 async function openJob(job) {
-  if (job) await request("openJob", {jobId: job.id});
+  if (!job) return;
+  const url=webUrl(job.url);
+  if (url && job.applicationMethod!=="email") {
+    // Permission is optional. Denial must not prevent manual applications.
+    const allowed=await chrome.permissions.request({origins:[url.origin+"/*"]}).catch(()=>false);
+    if (!allowed) show("Opening without site access. Application actions may be missing from the report.");
+  }
+  await request("openJob", {jobId: job.id});
 }
 
 function listingLink(job) {
@@ -312,7 +319,7 @@ function jobRow({job,fit}) {
   return row;
 }
 
-const renderActivity=activityView({getJobs:()=>jobs,element,find,listingLink,openJob,run,show,timeLabel});
+const renderActivity=activityView({getJobs:()=>jobs,element,find,listingLink,openJob,run,timeLabel});
 
 function render() {
   const draft=new Map();
@@ -1140,15 +1147,35 @@ find("remove-resume").addEventListener("click", run(async () => {
   find("resume").value = "";
   show("Saved PDF removed.");
 }));
+async function showObservationAccess() {
+  const all=await chrome.permissions.contains({origins:[queuedAutofillOrigin]});
+  const supported=all || await chrome.permissions.contains({origins:jobSiteOrigins});
+  find("observe-sites").hidden=supported;
+  const navigation=await chrome.permissions.contains({permissions:["webNavigation"]});
+  find("observe-employers").hidden=all && navigation;
+  find("observe-employers").textContent=all?"Allow new tab detection":"Allow HTTPS redirects and new tabs";
+  find("observation-access").textContent=all?(navigation?"HTTPS and new tab access granted.":"HTTPS access granted. Some new tabs may be missed."):
+    supported?"Supported job sites allowed. Other employers need individual access.":
+    "Only sites with existing browser access are covered. You can grant access when opening a tracked role.";
+}
+for (const [id,origins] of [["observe-sites",jobSiteOrigins],["observe-employers",[queuedAutofillOrigin]]]) {
+  find(id).onclick=run(async()=>{
+    const permissions=id==="observe-employers"?["webNavigation"]:[];
+    if (!await chrome.permissions.request({origins,permissions})) return;
+    await request("refreshObservers");
+    await showObservationAccess();
+    show("Application tracking access updated.");
+  });
+}
+showObservationAccess();
+chrome.permissions.onAdded.addListener(showObservationAccess);
+chrome.permissions.onRemoved.addListener(showObservationAccess);
+
 find("generate-report").onclick=run(async()=>{
   find("improvement").value=await request("diagnostics");
   find("report-panel").hidden=false;
+  downloadFile(find("improvement").value,"text/plain","improvement-report.txt");
 });
-find("copy-report").onclick=run(async()=>{
-  await navigator.clipboard.writeText(find("improvement").value);
-  show("Improvement report copied.");
-});
-find("download-report").onclick=()=>downloadFile(find("improvement").value,"text/plain","improvement-report.txt");
 find("clear-report").onclick=run(async()=>{
   if (!confirm("Delete local diagnostics? Your jobs and application history will stay. New activity will start a fresh report.")) return;
   await request("clearDiagnostics");

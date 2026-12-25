@@ -264,24 +264,102 @@
   // the first change on controls seen during this fill, without reading edits.
   const observers=new WeakMap();
   function countFields(items) {
-    try { globalThis.chrome?.runtime?.sendMessage({type:"fieldCounts",items})?.catch(()=>{}); }
+    try { globalThis.chrome?.runtime?.sendMessage({type:"fieldCounts",items,source:actionSource})?.catch(()=>{}); }
     catch { /* A reloaded extension must not interrupt the form. */ }
   }
+  const watchedFields = new WeakSet();
+  function controlType(field) {
+    if (field instanceof HTMLSelectElement) return "select";
+    if (field.getAttribute("role")==="combobox") return "combobox";
+    return ["textarea","radio","checkbox"].includes(field.type) ? field.type : "input";
+  }
+
+  // Delegation covers controls mounted after a fill. Never read typed answers,
+  // filenames or individual keystrokes. Only observe the current application.
+  let observedPage, actionSource="Fill", applicationOnly=false;
+  function observeActions(source,formOnly=false) {
+    if (!globalThis.chrome?.runtime?.id || !document.addEventListener) return;
+    if (source) {
+      actionSource=source;
+      applicationOnly=formOnly;
+    }
+    if (observedPage) {
+      observedPage=location.href;
+      return;
+    }
+    observedPage=location.href;
+    const action = name => {
+      try { chrome.runtime.sendMessage({type:"applicationAction",name,source:actionSource})?.catch(()=>{}); }
+      catch { /* Extension reloaded. */ }
+    };
+    function inApplication(target) {
+      // A manual wizard may have only optional controls or a custom Next
+      // button. Recognize those containers without relaxing automation checks.
+      const explicit=target.closest?.('.jobs-easy-apply-modal,.chatbot_Drawer,form[id*="application" i],form[data-automation-id="jobApplication"]');
+      const root=explicit || applicationStep(true);
+      return root && stepContainer(root).contains(target) &&
+        !root.querySelector('input[type=password],input[autocomplete="one-time-code"]');
+    }
+    document.addEventListener("click",event=>{
+      if (!event.isTrusted || location.href!==observedPage) return;
+      const button=event.target.closest('button,a,[role=button],input[type=button],input[type=submit]');
+      if (!button) return;
+      const label=normalized(button.innerText || button.getAttribute("aria-label") ||
+        (button instanceof HTMLInputElement ? button.value : ""));
+      const name = /^(next( step)?|continue|save (and )?continue|continue to next step)$/.test(label) ? "next" :
+        /^review( (your )?application)?$/.test(label) ? "review" :
+        /^(back|previous( step)?|go back)$/.test(label) ? "back" :
+        /^(submit( (your )?application)?|send application|confirm and submit)$/.test(label) ? "submit" :
+        /^(easy apply|apply( now| for this job)?)$/.test(label) ? "apply" :
+        /^(upload|attach|replace|choose|select)( (your )?(resume|cv|file))?$/.test(label) ? "upload" :
+        /^(save|save draft|save and exit)$/.test(label) ? "save" :
+        /^(edit|modify)\b/.test(label) ? "edit" :
+        /^add\b/.test(label) ? "add" :
+        /^(remove|delete)\b/.test(label) ? "remove" :
+        /^(cancel|close|discard)$/.test(label) ? "cancel" : "other";
+      if ((name==="apply" && !applicationOnly) || inApplication(button)) action(name);
+    },true);
+    document.addEventListener("drop",event=>{
+      if (event.isTrusted && location.href===observedPage && event.dataTransfer?.files?.length &&
+          inApplication(event.target)) action("fileDropped");
+    },true);
+    document.addEventListener("invalid",event=>{
+      if (event.isTrusted && location.href===observedPage && inApplication(event.target) &&
+          !labels(event.target).some(label=>restricted.test(label))) action("invalid");
+    },true);
+    document.addEventListener("change",event=>{
+      const field=event.target;
+      if (!event.isTrusted || location.href!==observedPage || observers.has(field) ||
+          !field.matches?.("input,textarea,select") ||
+          ["password","hidden","search","submit","button","reset","image"].includes(field.type) ||
+          !inApplication(field)) return;
+      const candidates=labels(field);
+      if (candidates.some(label=>restricted.test(label))) return;
+      if (field.type==="file") {
+        if (field.files?.length) action(resumeInput(field)?"resumeSelected":"fileSelected");
+        return;
+      }
+      const outcome=watchedFields.has(field)?"revised":"changed";
+      watchedFields.add(field);
+      countFields([{key:keyFor(field,candidates)||"unknown",control:controlType(field),outcome}]);
+    },true);
+  }
+
   function observeFields(named) {
     if (!globalThis.chrome?.runtime?.id) return;
     const items=[];
     for (const {field,key,candidates} of named) {
       if (!field.addEventListener || candidates.some(label=>restricted.test(label))) continue;
       if (observers.has(field)) field.removeEventListener("change",observers.get(field));
-      const control=field instanceof HTMLSelectElement?"select":field.getAttribute("role")==="combobox"?"combobox":
-        field.type==="textarea"?"textarea":"input";
+      watchedFields.add(field);
+      const control=controlType(field);
       const category={key:key||"unknown",control};
       const filled=!!String(field.value).trim();
       const outcome=filled?"filled":["combobox","select"].includes(control)?"selection":
         !key?"unmapped":needsValidationReview(field)?"rejected":"empty";
       items.push({...category,outcome});
       const changed=event=>{
-        if (!event.isTrusted) return;
+        if (!event.isTrusted || (observedPage && location.href!==observedPage)) return;
         field.removeEventListener("change",changed);
         observers.delete(field);
         countFields([{...category,outcome:filled?"edited":"manual"}]);
@@ -309,6 +387,7 @@
     if (!isApplicationPath && identityKeys.size < 2 && !availableControls().some(text => text === "application" || text === "apply for this job")) {
       return {blocked: "Open an employer application form before filling it.", code: "application_form_not_found"};
     }
+    observeActions();
     const blanks=named.filter(({field})=>!String(field.value).trim());
     let filled = 0;
     const review = new Set();
@@ -858,5 +937,5 @@
     check();
   }
 
-  globalThis.jobApplyForms = {applicationStep, fillStep, prepareStep, clickStep, fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, automaticResumeSupported: true};
+  globalThis.jobApplyForms = {observeActions, applicationStep, fillStep, prepareStep, clickStep, fill, fillKnown, fillStandard, waitForForm, watch, confirmation, submitKeka, submitStandard, automaticResumeSupported: true};
 })();

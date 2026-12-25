@@ -177,11 +177,26 @@ try {
   assert.equal(await page.inputValue("#job-sort"),"added");
   await page.click('a[href="#analytics"]');
   await page.waitForSelector("#stats .metric");
+  const direct=await context.newPage();
+  await direct.goto("https://www.linkedin.com/jobs/view/98765/");
+  await direct.setContent('<button>Easy Apply</button>');
+  await page.evaluate(async()=> (await import("./bridge.mjs")).request("refreshObservers"));
+  await direct.click("button");
+  await page.waitForFunction(async()=> (await (await import("./bridge.mjs")).request("diagnostics"))
+    .includes("LinkedIn · Job site · User actions · manual click apply 1"));
+  await direct.goto(listing+"/apply");
+  await direct.setContent('<form id="application"><input aria-label="City"><button type="button">Next</button></form>');
+  await page.evaluate(async()=> (await import("./bridge.mjs")).request("refreshObservers"));
+  await direct.click("button");
+  await page.waitForFunction(async()=> (await (await import("./bridge.mjs")).request("diagnostics"))
+    .includes("Other · Job site · same tab from LinkedIn · User actions · manual click next 1"));
+  await direct.close();
   const fixture=await context.newPage();
   await fixture.goto(listing);
   // Use a unique label so ordinary report recommendations cannot match it.
   const privateLabel="canary unmapped q7x42";
-  await fixture.setContent(`<form><input type="email"><input aria-label="City"><input aria-label="${privateLabel}"></form>`);
+  await fixture.setContent(`<form id="application"><input type="email"><input aria-label="City"><input aria-label="${privateLabel}">
+    <input type="file" aria-label="Resume"><button type="button">Next</button></form>`);
   await page.evaluate(async url=>{
     const [tab]=await chrome.tabs.query({url});
     const target={tabId:tab.id};
@@ -195,11 +210,31 @@ try {
   await fixture.keyboard.type("Town");
   await fixture.keyboard.press("Tab");
   await page.waitForFunction(async()=> (await (await import("./bridge.mjs")).request("diagnostics")).includes("field manual city"));
+  await fixture.evaluate(()=>{
+    document.querySelector("button").click(); // untrusted
+    document.querySelector("form").insertAdjacentHTML("beforeend",
+      '<textarea aria-label="Current company"></textarea><button type="button">Review application</button>');
+  });
+  await fixture.click("text=Next");
+  await fixture.fill("textarea","privateAnswer");
+  await fixture.keyboard.press("Tab");
+  await writeFile(join(dir,"privateFile.pdf"),"%PDF-1.0 synthetic");
+  await fixture.setInputFiles("input[type=file]",join(dir,"privateFile.pdf"));
+  await fixture.click("text=Review application");
+  await page.waitForFunction(async()=> (await (await import("./bridge.mjs")).request("diagnostics")).includes("manual click review 1"));
   await fixture.close();
+  const downloadPromise=page.waitForEvent("download");
   await page.click("#generate-report");
+  const reportFile=await downloadPromise;
+  assert.equal(reportFile.suggestedFilename(),"improvement-report.txt");
   await page.waitForSelector("#improvement");
   const summary=await page.inputValue("#improvement");
+  assert.equal(await readFile(await reportFile.path(),"utf8"),summary);
   assert.match(summary,/marked Interview 1/);
+  assert.match(summary,/manual click next 1\b/);
+  assert.match(summary,/manual resumeSelected 1/);
+  assert.match(summary,/field changed employer textarea 1/);
+  assert.doesNotMatch(summary,/privateAnswer|privateFile|field changed (email|city)/);
   assert.match(summary,/field edited email input 1/);
   assert.match(summary,/field manual city input 1/);
   assert.match(summary,/field unmapped unknown input 1/);

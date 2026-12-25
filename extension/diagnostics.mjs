@@ -1,3 +1,4 @@
+import {analytics} from "./insights.mjs";
 import {portal,webUrl} from "./model.mjs";
 
 export const retention=20*86400000;
@@ -7,7 +8,23 @@ export const reasons={
   expired:"Expired listing",description:"Poor description",other:"Other"
 };
 const categories=new Set(("firstName lastName fullName email phone phoneCode city country linkedin portfolio preferredLocation github employer currentTitle joiningDate javaYears springYears currentCtcLpa expectedCtcLpa noticePeriodDays noticePeriod workMode experienceYears unknown").split(" "));
-const outcomes=new Set(["filled","unmapped","empty","edited","manual","selection","rejected"]);
+const outcomes=new Set(["filled","unmapped","empty","edited","manual","changed","revised","selection","rejected"]);
+// Restrict independently opened tabs to job areas of supported portals.
+const jobSites = [
+  ["www.linkedin.com",/^\/jobs(?:\/|$)/i],
+  ["www.naukri.com",/^\/(?:job-listings-|(?:[^/]+-)?jobs(?:-|\/|$)|mnjuser\/(?:recommendedjobs|jobs)|apply(?:\/|$))/i],
+  ["*.keka.com",/^\/careers(?:\/|$)/i],
+  ["*.myworkdayjobs.com",/^\/(?:[^/]+\/)*job(?:\/|$)/i],
+  ...["job-boards.greenhouse.io","boards.greenhouse.io","jobs.lever.co","jobs.eu.lever.co",
+    "jobs.ashbyhq.com","jobs.smartrecruiters.com","careers.smartrecruiters.com"].map(host=>[host,/^\//])
+];
+export const jobSiteOrigins=jobSites.map(([host])=>"https://"+host+"/*");
+export function jobSitePage(value) {
+  const url=webUrl(value);
+  return !!url && jobSites.some(([host,path])=>
+    (host.startsWith("*.")?url.hostname.endsWith(host.slice(1)):url.hostname===host) && path.test(url.pathname));
+}
+
 export function site(url) {
   const host=webUrl(url)?.hostname ?? "";
   if (/(^|\.)linkedin\.com$/.test(host)) return "LinkedIn";
@@ -20,11 +37,17 @@ export function fieldCounts(items) {
   const counts={};
   if (Array.isArray(items)) for (const item of items.slice(0,250)) {
     if (!categories.has(item?.key)||!outcomes.has(item.outcome)) continue;
-    const control=["select","combobox","textarea"].includes(item.control)?item.control:"input";
+    const control=["select","combobox","textarea","checkbox","radio"].includes(item.control)?item.control:"input";
     const label="field "+item.outcome+" "+item.key+" "+control;
     counts[label]=(counts[label]||0)+1;
   }
   return counts;
+}
+
+export function actionCounts(name) {
+  if (name==="invalid") return {"invalid field":1};
+  if (name==="resumeSelected" || name==="fileSelected" || name==="fileDropped") return {["manual "+name]:1};
+  return ["apply","next","review","back","upload","submit","save","edit","add","remove","cancel","other"].includes(name) ? {["manual click "+name]:1} : {};
 }
 
 export function scanCounts(report) {
@@ -106,9 +129,29 @@ export async function prune() {
 export function clearDiagnostics() {
   return transaction(store=>store.clear());
 }
-export async function diagnostics() {
+export async function diagnostics(jobs=[]) {
   await prune();
-  return report(await transaction(store=>store.getAll()));
+  const {diagnosticReset=0}=await chrome.storage.local.get("diagnosticReset");
+  return report(await transaction(store=>store.getAll()),Date.now(),jobs,diagnosticReset);
+}
+
+// Only fixed categories and aggregate numbers leave the tracker. Never copy
+// activity details, field labels, raw source names or employer hosts.
+function trackerSummary(jobs,now,reset) {
+  const since=Math.max(reset,now-retention);
+  const recent=jobs.filter(job=>job.discoveredAt>since && job.discoveredAt<=now).map(job=>({
+    ...job,source:["manual","library","desktop","board","chat"].includes(job.source)?job.source:"other",
+    runs:(job.runs??[]).filter(run=>Date.parse(run.startedAt)>since && Date.parse(run.startedAt)<=now)
+  }));
+  if (!recent.length) return [];
+  const stats=analytics(recent);
+  const lines=["","Tracker outcomes for jobs discovered in this window",
+    "Discovered "+recent.length+" · Applied "+stats.applied+" · Interviews "+stats.interviews+
+    " · Offers "+stats.offers+" · Awaiting response "+stats.awaiting,
+    "Attempts filling at least one field "+stats.successful+" of "+stats.fills+" with fill results"];
+  for (const [source,row] of stats.sources)
+    lines.push(source+" · discovered "+row.total+" · applied "+row.applied+" · interviews "+row.interviews);
+  return lines;
 }
 
 function suggestion(key) {
@@ -118,12 +161,13 @@ function suggestion(key) {
     company:"Review employer exclusions",applied:"Check duplicate detection",expired:"Check listing freshness",
     description:"Check listing detail quality",other:"Review search criteria"
   })[key.slice(5)];
-  if (/^field (edited|rejected|selection|manual|unmapped)/.test(key)) return "Test field recognition and controls";
+  if (key==="invalid field") return "Check form validation rules";
+  if (/^field (rejected|selection|unmapped)/.test(key)) return "Test field recognition and controls";
   if (/^(failed|review) /.test(key)) return "Review the stop before changing automation";
   if (key==="unavailable"||key==="sync errors") return "Check source access and parsing";
 }
 
-export function report(events,now=Date.now()) {
+export function report(events,now=Date.now(),jobs=[],reset=0) {
   const versions=new Map(), issues=new Map();
   let first=now;
   for (const {at,version,group,counts} of events) {
@@ -143,10 +187,15 @@ export function report(events,now=Date.now()) {
     }
   }
   const lines=["Improvement report · last 20 days · "+new Date(now).toISOString().slice(0,10)];
-  if (!versions.size) return lines[0]+"\nNo diagnostic events yet.";
-  lines.push("First event "+new Date(first).toISOString().slice(0,10)+" UTC",
+  lines.push(...trackerSummary(jobs,now,reset));
+  if (!versions.size) return [...lines,"No diagnostic events yet."].join("\n");
+  lines.push("","First event "+new Date(first).toISOString().slice(0,10)+" UTC",
     "Counts are events. Edits may be intentional. Confirmations require a recognized receipt.",
-    "","Most frequent issues across versions");
+    "Navigation groups show destination, entry method and starting site. Counts are actions, not unique applications.",
+    "Manual clicks and file selections show intent only. Submit clicks may also appear in manual_clicked attempts.",
+    "Revised = additional changes on a control. Invalid field events may come from browser checks.",
+    "Field manual = entered after a blank remained. Edited = changed after filling. Changed = first change outside the fill sample.",
+    "","Most frequent review signals across versions");
   const ranked=[...issues].sort((a,b)=>b[1]-a[1]);
   if (!ranked.length) lines.push("No issues recorded.");
   for (const [label,count] of ranked.slice(0,10)) lines.push(count+" × "+label);
@@ -155,7 +204,13 @@ export function report(events,now=Date.now()) {
     lines.push("","Version "+version);
     const signals=new Set();
     for (const [group,totals] of groups) {
-      lines.push(group+" · "+[...totals].map(([key,n])=>key+" "+n).join(", "));
+      const actions=[], other=[];
+      for (const [key,n] of totals) {
+        const target=/^(manual |field (manual|edited|changed|revised) )/.test(key)?actions:other;
+        target.push(key+" "+n);
+      }
+      if (other.length) lines.push(group+" · "+other.join(", "));
+      if (actions.length) lines.push(group+" · User actions · "+actions.join(", "));
       for (const [key,n] of totals) if (n&&suggestion(key)) signals.add(group+" · "+key);
     }
     if (previous) for (const key of signals) if (!previous.has(key)) lines.push("Unseen in preceding version sample · "+key);

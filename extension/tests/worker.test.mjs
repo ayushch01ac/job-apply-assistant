@@ -15,9 +15,10 @@ function store() {
 
 test("a queued role becomes applied only after matching evidence from the correct tab", async () => {
   let onMessage;
-  let onUpdated;
+  let onUpdated,onCreated,onTarget;
   let onRemoved;
   let onAlarm;
+  const observations=[];
   const standardFills = [];
   const standardSubmits = [];
   const createdTabs = [];
@@ -25,6 +26,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   let openTabs = [];
   let broadAccess = false;
   globalThis.chrome = {
+    webNavigation:{onCreatedNavigationTarget:{hasListener:()=>false,addListener:fn=>{onTarget=fn;}}},
     runtime: {
       getURL: path => `chrome-extension://fixture/${path}`,
       onMessage: {addListener: listener => { onMessage = listener; }},
@@ -43,11 +45,13 @@ test("a queued role becomes applied only after matching evidence from the correc
       },
       async get(id) { return tabs.get(id); },
       async query() { return openTabs; },
+      onCreated: {addListener(listener) { onCreated = listener; }},
       onUpdated: {addListener(listener) { onUpdated = listener; }},
       onRemoved: {addListener(listener) { onRemoved = listener; }}
     },
     scripting: {
       async executeScript(options) {
+        if (String(options.func).includes("observeActions")) observations.push(options.args);
         if (options.args?.length === 6 && typeof options.args[4] === "boolean") {
           standardFills.push(options.args);
           const attached = Boolean(options.args[2]);
@@ -131,6 +135,22 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(pasted.jobs.at(-1).scheduled,false);
   await send({type:"jobStatus",jobId:pasted.jobs.at(-1).id,status:"Skipped"});
   await chrome.storage.local.set({setup:{provider:"chatgpt-web", complete:true}});
+  const direct="https://www.linkedin.com/jobs/view/123/";
+  onUpdated(99,{status:"complete"},{url:direct});
+  onUpdated(99,{url:direct+"?step=2"},{url:direct+"?step=2",status:"complete"});
+  onUpdated(98,{status:"complete"},{url:"https://www.linkedin.com/feed/"});
+  await send({type:"state"});
+  assert.deepEqual(observations,[[direct,"Job site",false],[direct+"?step=2","Job site",false]]);
+  const canAccess=chrome.permissions.contains;
+  chrome.permissions.contains=async()=>false;
+  onUpdated(99,{status:"complete"},{url:direct});
+  await send({type:"state"});
+  chrome.permissions.contains=canAccess;
+  await chrome.storage.local.set({sync:{paused:true}});
+  onUpdated(99,{status:"complete"},{url:direct});
+  await send({type:"state"});
+  await chrome.storage.local.remove("sync");
+  assert.equal(observations.length,2);
   const paired = await send({type: "pairBridge", token});
   assert.equal(paired.sync.paired, true);
   assert.doesNotMatch(JSON.stringify(paired), new RegExp(token));
@@ -278,6 +298,7 @@ test("a queued role becomes applied only after matching evidence from the correc
   const scheduledTab = [...tabs.values()].find(tab => tab.url === scheduled.url);
   onUpdated(scheduledTab.id, {status: "complete"}, scheduledTab);
   const afterAttach = await get(scheduled.requisition);
+  assert.deepEqual(observations.at(-1),[scheduled.url,"Daily run",false]);
   assert.equal(standardFills.at(-1)[0], scheduled.url);
   assert.equal(standardFills.at(-1)[2].name, "Resume.pdf");
   assert.equal(standardFills.at(-1)[4], false);
@@ -623,5 +644,46 @@ test("a queued role becomes applied only after matching evidence from the correc
   await send({type:"savePortals",hosts:["www.naukri.com"]});
   assert.deepEqual((await chrome.storage.local.get("reviewLeads")).reviewLeads,[boardLead]);
   globalThis.fetch=fetchFeed;
-  chrome.scripting.executeScript=originalScript;
+  chrome.scripting.executeScript=async options=>{
+    if (String(options.func).includes("observeActions")) observations.push(options.args);
+    return [];
+  };
+  await send({type:"openJob",jobId:lead.id});
+  const leadTab=tabs.get(tabs.size);
+  onUpdated(leadTab.id,{status:"complete"},leadTab);
+  await send({type:"state"});
+  assert.deepEqual(observations.at(-1),[lead.url,"Tracker",false]);
+  // Same-tab redirect, opener tab and a second hop without openerTabId.
+  const destination="https://another.example.net/wizard/2?private=secret";
+  const navigate=(id,url)=>onUpdated(id,{status:"complete"},{id,url});
+  const route=async id=>(await chrome.storage.session.get("observation:"+id))["observation:"+id];
+  const observationStart=observations.length;
+  navigate(leadTab.id,destination);
+  onCreated({id:201,openerTabId:leadTab.id});
+  navigate(201,destination);
+  onTarget({sourceTabId:201,tabId:202});
+  navigate(202,"https://jobs.lever.co/team/posting");
+  navigate(203,destination);
+  onCreated({id:204,openerTabId:scheduledTab.id});
+  navigate(204,destination);
+  onCreated({id:205,openerTabId:99});
+  navigate(205,destination);
+  await send({type:"state"});
+  assert.deepEqual(observations.slice(observationStart),[
+    [destination,"Tracker",true],[destination,"Tracker",true],
+    ["https://jobs.lever.co/team/posting","Tracker",false],
+    [destination,"Daily run",true],[destination,"Job site",true]
+  ]);
+  assert.equal((await route(leadTab.id)).via,"same tab");
+  const child=await route(202);
+  assert.deepEqual(child,{source:"Tracker",start:"LinkedIn",via:"new tab",until:child.until});
+  assert.equal((await chrome.storage.session.get("application:202"))["application:202"],undefined);
+  assert.equal(await route(203),undefined);
+  await chrome.storage.session.set({"observation:202":{...child,until:Date.now()-1}});
+  onCreated({id:206,openerTabId:202});
+  navigate(206,destination);
+  onRemoved(201);
+  await send({type:"state"});
+  assert.equal(await route(201),undefined);
+  assert.equal(await route(206),undefined);
 });

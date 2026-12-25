@@ -53,13 +53,20 @@
       <div id="stats" class="metrics"></div>
       <section class="card settings">
         <h2>Improvement report</h2>
-        <p class="muted">Last 20 days on this browser. Compare search results, application stops and field edits by version. No answers or listing details are included.</p>
-        <button id="generate-report">Generate improvement report</button>
+        <p class="muted">Last 20 days on this browser. Compare search results, application stops, button clicks, file selections and field changes by site category and version. No answers, filenames or URLs are included.</p>
+        <details>
+          <summary>Application tracking access</summary>
+          <p id="observation-access" class="muted"></p>
+          <p>Count application actions on LinkedIn Jobs, Naukri, Workday, Greenhouse, Keka, Lever, Ashby and SmartRecruiters, including when opened directly.</p>
+          <button class="secondary" id="observe-sites">Allow supported job sites</button>
+          <p>Daily runs can open other employers. To cover those tabs automatically, the browser requires access to all HTTPS sites. Includes redirected applications. The optional navigation permission links new tabs when the browser hides the opener. Access alone does not enable autofill or submission.</p>
+          <button class="secondary" id="observe-employers">Allow HTTPS redirects and new tabs</button>
+        </details>
+        <p class="muted">Download one text file covering search, tracker outcomes, application steps, redirects and new tabs.</p>
+        <button id="generate-report">Download improvement report</button>
         <button id="clear-report" class="secondary">Clear diagnostics</button>
         <div id="report-panel" hidden>
           <textarea id="improvement" rows="12" readonly aria-label="Local improvement report"></textarea>
-          <button id="copy-report" class="secondary">Copy report</button>
-          <button id="download-report" class="secondary">Download report</button>
         </div>
       </section>
       <section class="card settings"><h2>Results by source</h2><div id="source-results"></div></section>
@@ -147,7 +154,7 @@
         <summary>Review application runs</summary>
         <label>Run to review <select id="review-scope" class="status-select"></select></label>
         <pre id="review-report"></pre>
-        <button id="copy-review" type="button" class="secondary">Copy diagnostic report</button>
+        <a href="#analytics">Go to Analytics for the combined improvement report</a>
       </details>
       <div id="activity"></div>
     </section>
