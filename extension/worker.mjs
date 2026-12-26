@@ -1,3 +1,4 @@
+import {foundAt} from "./review.mjs";
 import {record,site,jobSitePage,actionCounts,fieldCounts,runCounts,prune,undoReason,diagnostics,clearDiagnostics,reasons} from "./diagnostics.mjs";
 import {localSearch} from "./local-search.mjs";
 import {copies,saveCopies,getJobs,saveJobs,editJob} from "./tracker-store.mjs";
@@ -14,7 +15,7 @@ import {decryptBackup, encryptBackup, restoreBackup} from "./backup.mjs";
 import {addEvent, addRun, canInterrupt, lastEvent, methodOf} from "./runs.mjs";
 import {downloadFeed, downloadLibraryFeed, feedAlarm, feedOrigin, libraryFeedId, libraryOrigin} from "./feed.mjs";
 import {buildDefaults} from "./build-defaults.mjs";
-import {additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
+import {canonical, additionalProfileFields, canScheduleJob, syncBlock, queuedAutofillOrigin, defaultProfile, mergeJobs, normalizeProfile, parseBatch, portal, portalJobId, statuses, todayLocal, webUrl} from "./model.mjs";
 
 chrome.storage.local.setAccessLevel?.({accessLevel: "TRUSTED_CONTEXTS"}).catch(() => {});
 
@@ -528,16 +529,25 @@ async function changeState(message) {
       return {};
     }
     case "reviewLead": {
-      const {reviewLeads=[]}=await chrome.storage.local.get("reviewLeads");
+      const {reviewLeads=[],dismissedReviews=[]}=await chrome.storage.local.get(["reviewLeads","dismissedReviews"]);
       const item=reviewLeads.find(row=>row.job.url===message.url);
-      if (!item || item.at<Date.now()-7*86400000) throw Error("This lead has expired. Run a new search.");
-      if (message.track===true) {
+      if (!item || !(item.at>Date.now()-7*86400000)) throw Error("This lead has expired. Run a new search.");
+      const key=canonical(item.job.url);
+      const update={reviewLeads:reviewLeads.filter(row=>canonical(row.job.url)!==key)};
+      const applied=message.applied===true;
+      if (message.track===true || applied) {
         const before=await getJobs();
-        const batch=mergeJobs(before,[{...item.job,status:"Needs review",source:"manual",scheduled:false,applicationMethod:"manual"}]);
-        // Never downgrade a tracked, verified opening to a manual lead.
+        const now=Date.now();
+        const batch=mergeJobs(before,[{...item.job,status:"Needs review",source:"manual",scheduled:false,
+          applicationMethod:"manual",discoveredAt:foundAt(item),
+          ...(applied ? {status:"Applied",appliedDate:todayLocal(),appliedAt:now,statusAt:now,
+            milestones:["Applied"],evidence:"Manually recorded from Job sources."} : {})}]);
         if (batch.added) await saveJobs(batch.jobs,before);
-      }
-      await chrome.storage.local.set({reviewLeads:reviewLeads.filter(row=>row!==item)});
+        else if (applied) throw Error("Already tracked. Update the status in Applications.");
+      } else if (message.track===false) {
+        update.dismissedReviews=[...new Set([...dismissedReviews,key])];
+      } else throw Error("Choose a review action.");
+      await chrome.storage.local.set(update);
       return {};
     }
     case "saveBoards": {

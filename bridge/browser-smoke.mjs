@@ -307,6 +307,15 @@ try {
   await page.click('[data-source="review"]');
   await page.waitForSelector(`#review-leads a[href="${listingUrl}"]`);
   assert.match(await page.textContent("#report-summary"),/1 listings? checked/);
+  assert.match(await page.textContent("#review-leads"),/Found /);
+  await page.evaluate(async()=>{
+    const {reviewLeads:[row]}=await chrome.storage.local.get("reviewLeads");
+    await chrome.storage.local.set({reviewLeads:[row,{...row,at:row.at+1,
+      job:{...row.job,title:"Later fixture",url:"https://www.linkedin.com/jobs/view/55555/"}}]});
+  });
+  await page.waitForFunction(()=>document.querySelector("#review-leads a").textContent.includes("Later fixture"));
+  await page.locator("#review-leads article").first().getByText("Dismiss",{exact:true}).click();
+  await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="1");
   await page.click('#review-leads button:text-is("Track for manual review")');
   await page.waitForFunction(()=>document.querySelector("#review-count").textContent==="0");
   const manual=await page.evaluate(async url=>{

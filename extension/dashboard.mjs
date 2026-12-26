@@ -363,8 +363,10 @@ function render() {
   }
 }
 
+let refreshReview;
 function setJobs(value) {
   jobs = value;
+  refreshReview?.();
   render();
 }
 
@@ -1232,7 +1234,7 @@ try {
   renderSetup(setup);
   setEmployers(approvedEmployers);
   await refreshCopies();
-  await bindDiscovery({element,listingLink,run,show,renderBoardState});
+  refreshReview=await bindDiscovery({getJobs:()=>jobs,element,listingLink,run,show,renderBoardState});
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== "local") return;
     if (changes.searchRevision || changes.sourceRevisions || changes.confirmedSearchRevision || changes.discovery) void renderUpdateStatus();

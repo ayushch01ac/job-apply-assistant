@@ -628,6 +628,22 @@ test("a queued role becomes applied only after matching evidence from the correc
   assert.equal(state.searchReports[0].sources.find(s=>s.portal).newLeads,1);
   await send({type:"scanSources"});
   assert.equal((await chrome.storage.local.get("searchReports")).searchReports[0].sources.find(s=>s.portal).newLeads,0);
+  const dismissedUrl="https://www.linkedin.com/jobs/view/4103/";
+  const appliedUrl="https://www.linkedin.com/jobs/view/4104/";
+  chrome.scripting.executeScript=async()=>[{result:[leadUrl,dismissedUrl,appliedUrl].map((absolute_url,i)=>({
+    id:4102+i,company:"Test",title:"Backend Engineer",absolute_url
+  }))}];
+  await send({type:"scanSources"});
+  await send({type:"reviewLead",url:dismissedUrl,track:false});
+  await send({type:"reviewLead",url:appliedUrl,applied:true});
+  const appliedLead=(await send({type:"jobs"})).find(j=>j.url===appliedUrl);
+  assert.equal(appliedLead.status,"Applied");
+  assert.ok(appliedLead.appliedDate);
+  assert.equal(appliedLead.scheduled,false);
+  await send({type:"scanSources"});
+  const rescanned=await chrome.storage.local.get(["reviewLeads","searchReports"]);
+  assert.deepEqual(rescanned.reviewLeads.map(row=>row.job.url),[leadUrl]);
+  assert.equal(rescanned.searchReports[0].counts.review,1);
   const boardLead={site:"Fixture",job:{url:"https://example.org/board"}};
   await chrome.storage.local.set({reviewLeads:[...state.reviewLeads,boardLead]});
   await send({type:"savePortals",hosts:["www.linkedin.com","www.naukri.com"]});

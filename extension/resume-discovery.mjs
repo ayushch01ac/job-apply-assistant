@@ -1,3 +1,4 @@
+import {trackedIndex} from "./review.mjs";
 import {boardsFrom,boardRows} from "./boards.mjs";
 import {guideFor, matchingGuides, resumePhrases, titleMatches} from "./roles.mjs";
 import {locationTier,skillSet,assess,boardDetails,rank,technicalSkills} from "./matching.mjs";
@@ -61,7 +62,7 @@ function primaryReason(reasons) {
 
 // Process each response before taking another board, so only a few full
 // descriptions are in memory at a time. Keep the counts even on partial runs.
-export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal, progress, priorReview=new Set()) {
+export async function findResumeJobs(terms, fetcher = fetch, tracked = [], values = {}, boardConfig, portalResults = [], signal, progress, priorReview=new Set(), dismissed=new Set()) {
   const prefs = {...normalizeSearchPreferences(values),blocked:values.blocked};
   const preferred = new Set(resumeTerms([prefs.role, prefs.skills].join(" ")));
   const keywords = new Set(terms);
@@ -71,7 +72,8 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
   const explicitGuides = guides.length && prefs.role.trim() &&
     prefs.role.split(/[,;|\n]/).filter(part => part.trim()).every(guideFor);
   const stackTerms = technicalSkills.filter(skill => preferred.has(skill.toLowerCase()));
-  const known=new Set(tracked.flatMap(j=>[canonical(j.url),j.company+"/"+j.requisition]));
+  const known=new Set();
+  const isTracked=trackedIndex(tracked);
   const boards=boardsFrom(boardConfig);
   const sources=[], matches=[], reviews=[];
   const rechecked=new Set();
@@ -97,7 +99,7 @@ export async function findResumeJobs(terms, fetcher = fetch, tracked = [], value
       rechecked.add(key);
     }
     if (row.closed) return "closed";
-    if (known.has(key) || (!source.portal && known.has(company+"/"+row.id))) return "duplicate";
+    if (known.has(key) || dismissed.has(key) || isTracked({url:row.absolute_url,company,requisition:source.portal ? "" : String(row.id)})) return "duplicate";
     if (row.details?.postedDate && Date.parse(row.details.postedDate)<cutoff) return "older";
     const location=row.location?.name || "";
     const tier=locationTier(location,prefs,Number(prefs.relocationMin)||0);

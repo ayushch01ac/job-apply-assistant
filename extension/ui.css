@@ -370,6 +370,8 @@ p.source-warning { padding: 10px 12px; border-radius: 7px; }
 #report-totals strong { display:block; font-variant-numeric:tabular-nums; font-size:19px; }
 #report-sources, #review-leads { max-height:400px; overflow:auto; overflow-wrap:anywhere; }
 #report-sources p, #review-leads article { border-bottom:1px solid #dce5e1; padding:10px 0; margin:0; }
+#review-leads article p { margin:4px 0; }
+#review-leads { max-height:60vh; }
 #review-leads button { padding:6px 12px; margin:4px 6px 0 0; }
 #portal-list input { width:auto; }
 

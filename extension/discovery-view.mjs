@@ -1,3 +1,5 @@
+import {activeReview,foundAt} from "./review.mjs";
+import {assess} from "./matching.mjs";
 import {portals,selectedPortals,savedPortalHosts} from "./portals.mjs";
 import {portalQueries,searchUrl} from "./portal-search.mjs";
 import {request} from "./bridge.mjs";
@@ -21,7 +23,26 @@ export function portalStatus(site,report) {
   return [source.total.toLocaleString()+" checked",(source.counts.review||0)+" for review",source.newLeads!=null && source.newLeads+" new",source.warning].filter(Boolean).join(" · ");
 }
 
-export async function bindDiscovery({element,listingLink,run,show,renderBoardState}) {
+function range(low,high,unit) {
+  if (low==null && high==null) return "";
+  const value=low==null ? "Up to "+high : high==null ? low+"+" : low===high ? low : low+"–"+high;
+  return value+" "+unit;
+}
+
+export function reviewDetails(row,prefs,terms) {
+  const {job,site,reason}=row;
+  const {score,matched,missing}=assess(job,prefs,terms);
+  const pay=range(job.salaryMinLpa,job.salaryMaxLpa,"LPA");
+  const facts=[job.location,job.workMode,range(job.experienceMin,job.experienceMax,"years"),
+    pay || "Pay unlisted",score!=null && score+"% fit"];
+  const dates=[site,"Found "+date(foundAt(row)),job.postedDate && "Posted "+job.postedDate,
+    job.expiresOn && "Closes "+job.expiresOn];
+  return [facts.filter(Boolean).join(" · "),dates.filter(Boolean).join(" · "),
+    matched.length && "Matching skills · "+matched.join(", "),
+    missing.length && "Other skills · "+missing.join(", "),reason].filter(Boolean);
+}
+
+export async function bindDiscovery({getJobs,element,listingLink,run,show,renderBoardState}) {
   const {portalHosts=[],reviewLeads=[],searchReports=[],autoPortals=false,searchPreferences={},discovery}=await chrome.storage.local.get(
     ["portalHosts","reviewLeads","searchReports","autoPortals","searchPreferences","discovery"]);
   const automatic=find("auto-portals");
@@ -144,19 +165,23 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
     const result=await request("scanSources");
     if (!result?.completed) show("Scan stopped after a pause or settings change. Previous results are unchanged.");
   });
-  function leads(rows) {
-    const active=rows.filter(row=>row.at>Date.now()-7*86400000);
+  let currentRows=reviewLeads;
+  function leads() {
+    const active=activeReview(currentRows,getJobs());
     find("review-count").textContent=String(active.length);
-    find("review-leads").replaceChildren(...active.map(({job,reason,site})=>{
+    find("review-leads").replaceChildren(...active.map(row=>{
+      const {job}=row;
       const article=element("article");
       const link=listingLink(job);
       link.textContent=job.title+" · "+job.company;
-      article.append(link,element("p",[job.location,site,reason].filter(Boolean).join(" · "),"muted"));
-      for (const track of [true,false]) {
-        const button=element("button",track?"Track for manual review":"Dismiss","secondary");
+      article.append(link);
+      for (const [i,line] of reviewDetails(row,prefs,terms).entries())
+        article.append(element("p",line,i ? "muted" : ""));
+      for (const [label,action] of [["Track for manual review",{track:true}],["Mark applied today",{applied:true}],["Dismiss",{track:false}]]) {
+        const button=element("button",label,"secondary");
         button.onclick=run(async()=>{
-          await request("reviewLead",{url:job.url,track});
-          show(track?"Check Applications for this role. Existing records were preserved.":"Removed from this list.");
+          await request("reviewLead",{url:job.url,...action});
+          show(action.applied?"Recorded as applied today.":action.track?"Check Applications for this role. Existing records were preserved.":"Dismissed for future local scans.");
         });
         article.append(button);
       }
@@ -213,7 +238,7 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
     display();
   }
   connections(portalHosts);
-  leads(reviewLeads);
+  leads();
   reports(searchReports);
   let progressUpdated=false;
   chrome.storage.onChanged.addListener((changes,area)=>{
@@ -232,9 +257,11 @@ export async function bindDiscovery({element,listingLink,run,show,renderBoardSta
       connections(changes.portalHosts.newValue??[]);
       if (!changes.searchReports) overview();
     }
-    if (changes.reviewLeads) leads(changes.reviewLeads.newValue??[]);
+    if (changes.reviewLeads) currentRows=changes.reviewLeads.newValue??[];
+    if (changes.reviewLeads || changes.discovery || changes.searchPreferences) leads();
     if (changes.searchReports) reports(changes.searchReports.newValue??[]);
   });
   const {scanProgress}=await chrome.storage.session.get("scanProgress");
   if (!progressUpdated) showProgress(scanProgress);
+  return leads;
 }

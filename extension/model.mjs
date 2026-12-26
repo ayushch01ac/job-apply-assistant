@@ -118,12 +118,18 @@ export function canonical(value) {
   return url.hostname + url.pathname.replace(/\/$/, "") + (query ? "?" + query : "") + url.hash;
 }
 
+export function requisitionKeys(job) {
+  const company=companyKey(job.company??"");
+  if (!company) return [];
+  return [job.requisition??"",portalJobId(job.url),...(job.aliases??[])]
+    .map(cmp).filter(Boolean).map(id=>company+"/"+id);
+}
+
 function sameJob(a, b) {
   const aUrl = canonical(a.url);
   if (aUrl && aUrl === canonical(b.url)) return true;
-  const aIds = [a.requisition, portalJobId(a.url), ...a.aliases].map(cmp).filter(Boolean);
-  const bIds = [b.requisition, portalJobId(b.url), ...b.aliases].map(cmp).filter(Boolean);
-  return companyKey(a.company) === companyKey(b.company) && aIds.some(id => bIds.includes(id));
+  const ids=requisitionKeys(a);
+  return ids.length>0 && requisitionKeys(b).some(id=>ids.includes(id));
 }
 
 export function todayLocal(now = new Date(), timeZone) {

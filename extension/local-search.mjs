@@ -1,3 +1,4 @@
+import {mergeReview} from "./review.mjs";
 import {record,scanCounts} from "./diagnostics.mjs";
 import {getJobs,saveJobs} from "./tracker-store.mjs";
 import {assess,localPreferences,vocabulary} from "./matching.mjs";
@@ -52,36 +53,25 @@ export function localSearch({preferences,publicState,serial}) {
       if (state.autoPortals && hosts.length)
         await refreshPortals(selectedPortals(hosts),portals,searchPreferences,state.discovery.terms,signal);
       if (controller.signal.aborted) return;
-      const {reviewLeads=[]}=await chrome.storage.local.get("reviewLeads");
+      const {reviewLeads=[],dismissedReviews=[]}=await chrome.storage.local.get(["reviewLeads","dismissedReviews"]);
       const priorReview=new Set(reviewLeads.filter(row=>row.at>Date.now()-week).map(row=>canonical(row.job.url)));
-      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal,progress,priorReview);
+      const result=await findResumeJobs(state.discovery.terms,fetch,jobs,searchPreferences,state.boards,portals,signal,progress,priorReview,new Set(dismissedReviews));
       const committed=await serial(async()=>{
-        const latest=await chrome.storage.local.get([...configKeys,"searchReports","reviewLeads"]);
+        const latest=await chrome.storage.local.get([...configKeys,"searchReports","reviewLeads","dismissedReviews"]);
         if (controller.signal.aborted || !active(latest) || snapshot(latest)!==snapshot(state) || (await preferences()).paused) return;
         const before=await getJobs();
-        const batch=mergeJobs(before,result.jobs.map(job=>({...job,source:"board"})));
+        // A lead can be dismissed while a board is verifying its pay.
+        const hidden=new Set(latest.dismissedReviews);
+        const candidates=result.jobs.filter(job=>!hidden.has(canonical(job.url)));
+        const batch=mergeJobs(before,candidates.map(job=>({...job,source:"board"})));
         await saveJobs(batch.jobs,before);
         const {report}=result;
         report.added=batch.added;
         report.duplicatesAtImport=batch.duplicates;
         const searchReports=[report,...(latest.searchReports??[]).filter(r=>r.at>Date.now()-week)].slice(0,28);
-        const known=new Set(batch.jobs.map(j=>canonical(j.url)));
-        // Do not carry a previously seen review lead over a closure,
-        // disqualifying pay update or a newly verified match.
-        const previous=new Set((latest.reviewLeads??[]).filter(row=>row.at>Date.now()-week).map(row=>canonical(row.job.url)));
-        for (const source of report.sources) if (source.portal) source.newLeads=0;
-        const carry=(latest.reviewLeads??[]).filter(row=>!result.rechecked.has(canonical(row.job.url)));
-        const reviewLeads=[...result.review.map(row=>({...row,at:report.at})),...carry]
-          .filter(({job,at,site})=>{
-            const key=canonical(job.url);
-            if (!key || known.has(key) || at<Date.now()-week) return false;
-            const source=report.sources.find(s=>s.portal && s.name===site);
-            if (source && !previous.has(key)) source.newLeads++;
-            known.add(key);
-            return true;
-          }).slice(0,100);
+        const reviewLeads=mergeReview(latest.reviewLeads??[],result,batch.jobs,latest.dismissedReviews);
         const summary=report.failed===report.sources.length ? "All sources unavailable." :
-          batch.added+" new matches · "+result.review.length+" for review · "+report.failed+" unavailable sources.";
+          batch.added+" new matches · "+reviewLeads.length+" for review · "+report.failed+" unavailable sources.";
         await chrome.storage.local.set({discovery:{...latest.discovery,status:new Date().toLocaleString()+" · "+summary},searchReports,reviewLeads});
         await record("Local search",scanCounts(report));
         for (const source of report.sources) if (source.portal && ["LinkedIn","Naukri"].includes(source.name))
